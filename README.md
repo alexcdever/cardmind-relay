@@ -1,14 +1,141 @@
 # cardmind-relay
 
-CardMind relay server (open source). E2EE relay for CardMind sync.
+Pure forwarding relay for [CardMind](https://github.com/alexcdever) E2EE sync,
+built on [iroh-relay](https://github.com/n0-computer/iroh) 1.4.x.
 
-## Features
+**Zero storage. Zero content visibility.** The relay forwards TLS ciphertext
+between devices at the connection level. It cannot read user content — not
+because of a policy promise, but because the end-to-end encryption keys never
+leave user devices and the relay never terminates the payload encryption.
+There is no database, no data directory, nothing to back up and nothing to
+seize. Legally it is a *mere conduit*.
 
-- Pure forwarding relay (iroh TLS passthrough)
-- Zero storage, zero content visibility
-- Optional auth middleware for official deployment
-- Third-party deployment supported
+Anyone can run this exact implementation: self-hosted, third-party free
+anonymous relays, or the official CardMind deployment (same code, plus the
+auth middleware enabled).
 
-## Usage
+## Architecture
 
-Self-hosted or third-party deployment. See docs/ for protocol spec.
+```
+device A ←——→ cardmind-relay ←——→ device B
+              (TLS ciphertext only)
+
+official deployment adds:
+  relay —— verify_token / revocations ——→ auth-service (loopback)
+```
+
+- `iroh-relay` speaks the stock iroh relay protocol: HTTPS `/relay` WebSocket,
+  `/ping` probes, `/generate_204` captive portal, UDP QUIC address discovery.
+- `cardmind-relay` adds: strict TOML configuration with fail-fast validation,
+  hot-reloading manual certificates, ACME support, per-connection metadata
+  logging (redacted), and the optional session-token auth middleware.
+
+## Quick start
+
+```bash
+cargo install --git https://github.com/alexcdever/cardmind-relay
+
+# minimal plaintext config for local testing:
+printf 'http_bind_addr = "127.0.0.1:3340"\n' > relay.toml
+cardmind-relay --config relay.toml --check   # validate
+cardmind-relay --config relay.toml           # run
+```
+
+Production deployment with TLS: **[docs/self-host.md](docs/self-host.md)**
+(binary/systemd and Docker paths, certbot integration, verification steps).
+
+## Connecting from CardMind
+
+Point the client at your relay URL (custom relay mode):
+
+```
+https://relay.example.com
+```
+
+With auth enabled (official relay), the client additionally configures its
+session token; the token travels as a standard
+`Authorization: Bearer` header on the relay handshake
+(`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
+[docs/protocol.md](docs/protocol.md) for the full token flow.
+
+## Deployment modes
+
+| mode | config | use case |
+|---|---|---|
+| anonymous | no `[auth]` section | self-hosted / third-party free relay (default) |
+| enforced | `[auth]` + `auth_service_url` | official CardMind relay (subscription) |
+| mock | `[auth]` without `auth_service_url` | local development only — never expose publicly |
+
+## Configuration reference
+
+All fields validated at startup; invalid combinations are fatal errors with
+explicit messages. Unknown fields are rejected.
+
+### top level
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `http_bind_addr` | socket addr | `[::]:80` | plain HTTP listener (captive portal probe; everything when TLS is off) |
+| `log_level` | string | `info` | tracing env-filter |
+| `metrics_bind_addr` | socket addr | — | optional iroh aggregate metrics endpoint |
+| `rate_limit_bytes_per_second` | int | — | optional per-client receive rate limit |
+
+### `[tls]` — omit entirely for plaintext local testing only
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `https_bind_addr` | socket addr | required | HTTPS relay endpoint |
+| `mode` | `manual` \| `letsencrypt` | required | certificate source |
+| `cert_path` / `key_path` | path | — | PEM files, manual mode; re-read every 24h (renewals need no restart) |
+| `hostnames` | list | — | ACME domains, letsencrypt mode |
+| `contact` | list | `[]` | ACME contacts, e.g. `mailto:admin@example.com` |
+| `acme_cache_dir` | path | — | required in letsencrypt mode (avoids re-issue on restart) |
+| `acme_staging` | bool | `false` | use the Let's Encrypt staging directory |
+
+### `[quic]`
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `bind_addr` | socket addr | — | UDP address for QUIC address discovery; requires `[tls]` |
+
+### `[auth]` — omit for anonymous free relay
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `project_id` | string | — | project id in auth-service (enforced mode) |
+| `session_secret` | string | — | HS256 secret, UTF-8 or `hex:…`; `CARDMIND_SESSION_SECRET` env overrides |
+| `auth_service_url` | string | — | empty/absent = mock mode |
+| `session_ttl_secs` | int | 2592000 (30d) | session token validity |
+| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port |
+| `revocation_poll_secs` | int | 60 | revocation list poll interval |
+
+## Deployment artifacts
+
+- [`Dockerfile`](Dockerfile) — multi-stage build, unprivileged runtime user
+- [`docker-compose.yml`](docker-compose.yml) — example with certbot cert mounts
+- [`deploy/cardmind-relay.service`](deploy/cardmind-relay.service) — hardened
+  systemd unit (CAP_NET_BIND_SERVICE, no root, read-only everything)
+
+## Development
+
+```bash
+cargo test          # unit + integration + end-to-end tests
+cargo fmt --check
+```
+
+End-to-end coverage includes two real iroh endpoints exchanging encrypted
+traffic through an in-process relay instance (including auth
+admission/revocation scenarios); see `tests/e2e.rs`.
+
+## What this relay deliberately does not do
+
+- No store-and-forward, no mailbox, no message retention — sync requires
+  both devices online simultaneously, by design.
+- No per-user traffic accounting. Byte counters exist only as aggregate
+  process-wide metrics.
+- No content inspection capability — there is nothing to inspect but TLS
+  ciphertext it cannot decrypt.
+
+## License
+
+MIT OR Apache-2.0

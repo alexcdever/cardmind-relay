@@ -1,0 +1,21 @@
+# Example deployment for a self-hosted relay with manual TLS certificates
+# (e.g. issued by certbot). Copy this file and config/relay.example.toml,
+# adjust paths, then: docker compose up -d
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "80:80"        # captive portal probe / ACME http-01 if you use letsencrypt mode
+      - "443:443"      # HTTPS relay endpoint
+      - "7842:7842/udp" # QUIC address discovery
+    volumes:
+      # Relay configuration
+      - ./config/relay.example.toml:/etc/cardmind-relay/relay.toml:ro
+      # Certbot certificates (read-only). The relay reloads them from disk
+      # every 24h, so certbot renewals need no container restart.
+      - /etc/letsencrypt/live/relay.example.com:/etc/cardmind-relay/certs:ro
+    environment:
+      # Only needed for the official deployment with enforced auth:
+      # CARDMIND_SESSION_SECRET: "change-me"
+      RUST_LOG: info
