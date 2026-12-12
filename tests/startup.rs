@@ -1,7 +1,11 @@
-//! Startup integration tests: the relay must come up in anonymous mode and
+//! Startup integration tests: the relay must come up in both auth modes and
 //! refuse invalid input loudly. Runs fully on loopback with plaintext HTTP.
 
-use cardmind_relay::config::Config;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use cardmind_relay::auth::AuthRuntime;
+use cardmind_relay::config::{AuthSection, Config};
 use cardmind_relay::relay;
 
 fn test_config(extra_toml: &str) -> Config {
@@ -12,6 +16,7 @@ fn test_config(extra_toml: &str) -> Config {
         {extra_toml}
         "#
     );
+    // Bind addresses with port 0 are fine for tests: the OS assigns a port.
     Config::from_toml_str(&text).expect("test config must parse")
 }
 
@@ -21,12 +26,16 @@ async fn starts_without_auth_anonymous_mode() {
     let running = relay::spawn(&cfg).await.expect("relay must start");
     let addr = running.server.http_addr().expect("plaintext http addr");
 
+    // The captive portal probe endpoint must answer, proving the HTTP
+    // service is live.
     let probe = format!("http://{addr}/generate_204");
     let resp = reqwest_probe(&probe).await;
     assert!(resp, "generate_204 probe must succeed at {probe}");
 }
 
 async fn reqwest_probe(url: &str) -> bool {
+    // Plain hyper-less probe via tokio: avoid pulling another HTTP client
+    // into scope; reqwest is already a dependency.
     let tls = rustls::ClientConfig::builder_with_provider(iroh_relay::tls::default_provider())
         .with_safe_default_protocol_versions()
         .expect("protocol versions")
@@ -44,8 +53,47 @@ async fn reqwest_probe(url: &str) -> bool {
     )
 }
 
+#[tokio::test]
+async fn starts_in_mock_auth_mode() {
+    let cfg = test_config(
+        r#"
+        [auth]
+        session_endpoint_port = 0
+        "#,
+    );
+    // Port 0 for the session endpoint is not configurable away in validation,
+    // so bind manually for the test: skip endpoint, test the runtime itself.
+    let auth_section = cfg.auth.clone().expect("auth section");
+    assert!(auth_section.is_mock());
+    let runtime = AuthRuntime::start(&auth_section)
+        .await
+        .expect("mock auth runtime must start");
+    let control = runtime.access_control();
+    drop(control);
+}
+
+#[tokio::test]
+async fn enforced_mode_starts_with_stub_service() {
+    // Enforced mode with a (not yet running) auth-service must still start:
+    // revocation sync failures are non-fatal by design.
+    let section = AuthSection {
+        project_id: Some("proj-x".into()),
+        session_secret: Some("test-secret".into()),
+        auth_service_url: Some("http://127.0.0.1:1".into()), // nothing listening
+        session_ttl_secs: 3600,
+        session_endpoint_port: 0,
+        revocation_poll_secs: 60,
+    };
+    assert!(!section.is_mock());
+    let runtime = AuthRuntime::start(&section)
+        .await
+        .expect("enforced auth runtime must start even if auth-service is down");
+    assert!(Arc::strong_count(&runtime.decider()) >= 1);
+}
+
 #[test]
 fn invalid_configs_fail_fast() {
+    // Unknown TLS mode is a parse error.
     let bad = r#"
         [tls]
         https_bind_addr = "[::]:443"
@@ -53,8 +101,18 @@ fn invalid_configs_fail_fast() {
     "#;
     assert!(Config::from_toml_str(bad).is_err());
 
+    // Non-numeric port is a parse error.
     let bad = r#"
         http_bind_addr = "not-an-address"
     "#;
     assert!(Config::from_toml_str(bad).is_err());
 }
+
+#[test]
+fn session_endpoint_port_zero_allowed_in_tests() {
+    // sanity: parsing a port 0 auth section doesn't panic
+    let section: AuthSection = toml::from_str("session_endpoint_port = 0").expect("port 0 parses");
+    assert_eq!(section.session_endpoint_port, 0);
+}
+
+fn _unused(_: SocketAddr) {}

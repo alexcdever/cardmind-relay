@@ -12,6 +12,7 @@
 //! The relay never sees plaintext user content; that is part of the E2EE
 //! promise and must not be weakened by future changes.
 
+pub mod auth;
 pub mod config;
 pub mod relay;
 pub mod tls;

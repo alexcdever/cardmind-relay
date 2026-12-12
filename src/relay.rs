@@ -8,12 +8,16 @@ use iroh_relay::server::{
     ServerConfig, TlsConfig,
 };
 
+use crate::auth::AuthRuntime;
 use crate::config::Config;
 use crate::tls::build_cert_config;
 
 /// A running cardmind-relay instance. Dropping it stops the server.
 pub struct RunningRelay {
     pub server: Server,
+    /// Present when auth is enabled; holds the revocation-sync and session
+    /// endpoint tasks so their lifetime is tied to the relay.
+    pub auth_runtime: Option<Arc<AuthRuntime>>,
 }
 
 impl std::fmt::Debug for RunningRelay {
@@ -41,10 +45,17 @@ pub async fn spawn(config: &Config) -> Result<RunningRelay> {
         relay_config.tls = Some(TlsConfig::new(tls_section.https_bind_addr, cert));
     }
 
-    // Access control: admit everyone — the correct default for third-party
-    // and self-hosted relays. The auth middleware wires in here with the
-    // next milestone commit.
-    relay_config.access = Arc::new(AllowAll) as Arc<dyn DynAccessControl>;
+    // Auth / access control. When no auth section exists the relay admits
+    // everyone — the correct default for third-party and self-hosted relays.
+    let auth_runtime = if let Some(auth_section) = &config.auth {
+        let runtime = Arc::new(AuthRuntime::start(auth_section).await?);
+        relay_config.access = Arc::new(runtime.access_control());
+        Arc::clone(&runtime).spawn_session_endpoint().await?;
+        Some(runtime)
+    } else {
+        relay_config.access = Arc::new(AllowAll) as Arc<dyn DynAccessControl>;
+        None
+    };
 
     // QUIC address discovery requires TLS; validation already enforced this.
     let quic = config.quic.as_ref().map(|q| QuicConfig::new(q.bind_addr));
@@ -58,5 +69,8 @@ pub async fn spawn(config: &Config) -> Result<RunningRelay> {
         .await
         .map_err(|e| anyhow::anyhow!("failed to start relay server: {e:#}"))?;
 
-    Ok(RunningRelay { server })
+    Ok(RunningRelay {
+        server,
+        auth_runtime,
+    })
 }
