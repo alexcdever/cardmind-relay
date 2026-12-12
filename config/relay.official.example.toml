@@ -1,0 +1,39 @@
+# cardmind-relay configuration example — OFFICIAL deployment with auth
+#
+# This is the mode the CardMind project itself deploys: clients must hold a
+# valid relay subscription. Third parties should use relay.example.toml
+# (anonymous mode) instead.
+
+http_bind_addr = "[::]:80"
+log_level = "info"
+metrics_bind_addr = "127.0.0.1:9090"
+
+[tls]
+https_bind_addr = "[::]:443"
+mode = "manual"
+cert_path = "/etc/letsencrypt/live/relay.example.com/fullchain.pem"
+key_path = "/etc/letsencrypt/live/relay.example.com/privkey.pem"
+
+[quic]
+bind_addr = "[::]:7842"
+
+[auth]
+# Project id registered in auth-service.
+project_id = "cardmind"
+
+# Base URL of auth-service. Runs on the same VPS, loopback-only.
+auth_service_url = "http://127.0.0.1:8930"
+
+# HS256 secret shared with auth-service for session token verification.
+# Prefer the CARDMIND_SESSION_SECRET environment variable (systemd
+# EnvironmentFile) over writing it here — the env var takes precedence.
+# session_secret = "hex:00112233..."
+
+# How long session tokens are valid (seconds). Default: 30 days.
+session_ttl_secs = 2592000
+
+# Port of the session-token exchange endpoint (POST /session). Default 3341.
+session_endpoint_port = 3341
+
+# Revocation list poll interval (seconds). Default 60.
+revocation_poll_secs = 60
