@@ -715,6 +715,21 @@ pub struct RelayAccessControl {
     connection_meta: Arc<Mutex<HashMap<u64, Instant>>>,
 }
 
+impl RelayAccessControl {
+    /// Construct the hook directly from its parts. Outside tests you
+    /// normally get this from [`AuthRuntime::access_control`]; constructing
+    /// it manually is useful when embedding the relay with a custom decider.
+    pub fn for_test(
+        decider: Arc<AccessDecider>,
+        connection_meta: Arc<Mutex<HashMap<u64, Instant>>>,
+    ) -> Self {
+        RelayAccessControl {
+            decider,
+            connection_meta,
+        }
+    }
+}
+
 impl AccessControl for RelayAccessControl {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
         let peer = request.endpoint_id().fmt_short().to_string();

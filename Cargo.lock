@@ -1464,6 +1464,7 @@ version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e1545c340dba72e088caa87937c917f59c6f68b108153750f21e18cef8ddb0e"
 dependencies = [
+ "axum",
  "backon",
  "blake3",
  "bytes",
@@ -1497,6 +1498,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "serde",
+ "simple-dns 0.12.0",
  "smallvec",
  "strum",
  "time",
