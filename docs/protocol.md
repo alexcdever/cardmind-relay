@@ -1,9 +1,9 @@
 # cardmind-relay protocol — client ↔ relay ↔ auth-service
 
-> Status: MVP contract. The auth-service API is developed in parallel; this
-> document is the frozen interface the relay implements against. Any mismatch
-> discovered when auth-service stabilizes is resolved by adapting the relay
-(this file is authoritative for what the relay does today).
+> Status: MVP contract. The relay implements against auth-service
+> `docs/api.md` (developed in parallel in `alexcdever/auth-service`); where
+> the two diverge, the api.md shapes win — specifically the `relay_session`
+> issuance endpoint and the `revocations` response shape.
 
 ## 0. Threat model in one paragraph
 
@@ -65,8 +65,10 @@ HS256 JWT. Claims (matching auth-service `TokenClaims`):
 
 ### 3.2 Relay session token (used for connections)
 
-HS256 JWT signed with the **same project secret** the relay is configured
-with. Claims (matching auth-service `SessionClaims`):
+HS256 JWT **issued by auth-service** (`POST /projects/:id/relay_session`)
+with the project's HS256 secret — the same secret the relay is configured
+with, so the relay can verify it locally without any callback. Claims
+(matching auth-service `SessionClaims`):
 
 ```json
 {
@@ -79,15 +81,14 @@ with. Claims (matching auth-service `SessionClaims`):
 }
 ```
 
-Default validity: **30 days** (`auth.session_ttl_secs`).
+Default validity: **30 days**, set by auth-service.
 
-> Design note: the design doc says the relay "issues its own session token".
-> Because HS256 is symmetric, the relay and auth-service share the same
-> signing capability; the MVP therefore mints session tokens in the relay's
-> own `/session` endpoint after verifying the subscription token against
-> auth-service. Functionally this is identical to auth-service minting them,
-with one less round trip. If auth-service later mints them directly,
-nothing in this file changes except the issuer — verification is the same.
+> Design note: auth-service is the **single issuer** of session tokens
+> (`POST /projects/:id/relay_session`). Because HS256 is symmetric, the
+> official relay shares the signing secret and therefore verifies session
+> tokens purely locally — it never mints anything itself. The relay's own
+> `POST /session` endpoint is a thin proxy so clients only ever need to
+> reach the relay's public address; auth-service stays on loopback.
 
 ## 4. First connection: subscription token → session token
 
@@ -96,26 +97,36 @@ client                relay                    auth-service
   │                     │                          │
   │  POST /session      │                          │
   │  {token, device_id} │                          │
-  │────────────────────▶│  POST /projects/:id/verify_token
-  │                     │  {token, kind:"relay"}   │
+  │────────────────────▶│  POST /projects/:id/     │
+  │                     │      relay_session       │
+  │                     │  {relay_token, device_id}│
   │                     │─────────────────────────▶│
-  │                     │  {valid:true, kind,      │
-  │                     │   expires_at,            │
-  │                     │   subscription_id}       │
+  │                     │  {valid:true,            │
+  │                     │   session_token,         │
+  │                     │   subscription_id,       │
+  │                     │   expires_at}            │
   │                     │◀─────────────────────────│
-  │                     │ (check revocation list)  │
-  │  200 {session_token,│                          │
-  │       expires_at}   │                          │
+  │  200 (response      │                          │
+  │   passed through)   │                          │
   │◀────────────────────│                          │
 ```
 
-Error responses of `POST /session`:
+The relay's `/session` endpoint passes the auth-service response through
+verbatim. Error responses:
 
 | HTTP | Meaning |
 |---|---|
-| 401 | token missing/invalid/expired/revoked — body carries the reason |
-| 400 | a session token was presented instead of a subscription token |
-| 502-ish (401 with "unavailable") | auth-service unreachable — retry later |
+| 401 | subscription token invalid/expired/revoked — `reason` in body |
+| 400 | token field missing in the request |
+| 503 | auth-service unreachable — retry later |
+
+In mock mode `/session` answers a synthetic `mock-session-token` so local
+client development can exercise the flow without any auth-service.
+
+Renewal: auth-service also offers `POST /projects/:id/relay_session/refresh`
+(session token may be expired, relay token must still be valid). The MVP
+relay does not proxy refresh — clients can simply re-run `POST /session`
+with their subscription token, which is equivalent.
 
 The client then uses the **session token** for all relay connections.
 
@@ -134,10 +145,13 @@ Relay decision procedure (enforced mode):
    - `exp` passed → deny `session token expired; renew it via /session`
    - `sub` in revocation list → deny `subscription revoked…`
    - otherwise **admit** — *no auth-service call happens*
-3. Otherwise treated as a subscription token:
-   - `sub` already in revocation list → deny (cheap local check)
-   - `POST verify_token` → invalid → deny `subscription token is not valid`
-   - valid + not expired + not revoked → **admit**
+3. Otherwise treated as a subscription token presented directly (off the
+   normal path — the client should have exchanged it at `/session`):
+   - `POST verify_token` → invalid → deny `token is not a valid relay session`
+     (or the auth-service reason, e.g. `subscription revoked`)
+   - valid + not expired + not revoked → **admit** (helps recovery; the
+     client should still fetch a session token to stop paying this round
+     trip on every connect)
    - auth-service unreachable → deny `authentication service temporarily
      unavailable` (**fail closed**)
 
@@ -149,11 +163,12 @@ to the user by the client (iroh exposes it as `auth_denied_reason`).
 ```
 every auth.revocation_poll_secs (default 60s):
   GET <auth_service_url>/projects/:id/revocations?since=<watermark>
-  → { "revocations": [ {"subscription_id": "...", "revoked_at": 1765000000} ] }
+  → { "revoked_subscription_ids": ["…", "…"], "since": 0, "server_time": 1765500000 }
 ```
 
-- The relay keeps an in-memory revocation set plus a `since` watermark that
-  only advances when entries are applied.
+- The relay keeps an in-memory revocation set. The watermark is the
+  `server_time` of the last successfully applied response — exactly what the
+  auth-service API prescribes — and it advances even on empty responses.
 - Sync failures are logged and retried next interval; the relay never wipes
   or downgrades its list on errors.
 - Revocations are enforced at **connect time**. Sessions already established
@@ -184,5 +199,5 @@ INFO relay connection denied    peer=1a2b3c4d… reason="session token expired�
 | `token kind is not a relay session` | purchase token misused as session | use correct token |
 | `subscription expired` | subscription lapsed | renew |
 | `subscription revoked` | revoked by operator | renew / contact support |
-| `subscription token is not valid` | bad token | re-login / re-purchase flow |
+| `token is not a valid relay session` | bad/expired token | re-login / re-run `POST /session` |
 | `authentication service temporarily unavailable` | relay can't reach auth-service | retry later |

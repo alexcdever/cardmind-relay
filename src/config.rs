@@ -129,10 +129,6 @@ pub struct AuthSection {
     #[serde(default)]
     pub auth_service_url: Option<String>,
 
-    /// How long issued session tokens stay valid, in seconds. Default 30 days.
-    #[serde(default = "default_session_ttl_secs")]
-    pub session_ttl_secs: u64,
-
     /// Port of the local HTTP endpoint that exchanges a verified subscription
     /// token for a relay session token. Default 3341.
     #[serde(default = "default_session_endpoint_port")]
@@ -150,10 +146,6 @@ fn default_http_bind_addr() -> SocketAddr {
 
 fn default_log_level() -> String {
     "info".to_string()
-}
-
-fn default_session_ttl_secs() -> u64 {
-    30 * 24 * 3600
 }
 
 fn default_session_endpoint_port() -> u16 {
@@ -265,9 +257,6 @@ impl Config {
                         "auth is enforced but neither auth.session_secret nor the \
                          CARDMIND_SESSION_SECRET environment variable is set",
                     );
-                }
-                if auth.session_ttl_secs == 0 {
-                    problems.push("auth.session_ttl_secs must be positive");
                 }
                 if auth.revocation_poll_secs == 0 {
                     problems.push("auth.revocation_poll_secs must be positive");
@@ -457,7 +446,6 @@ mod tests {
         .expect("complete enforced auth config must validate");
         let auth = cfg.auth.expect("auth section present");
         assert!(!auth.is_mock());
-        assert_eq!(auth.session_ttl_secs, 30 * 24 * 3600);
         assert_eq!(auth.revocation_poll_secs, 60);
     }
 
@@ -467,7 +455,6 @@ mod tests {
             project_id: None,
             session_secret: Some("hex:616263".to_string()),
             auth_service_url: None,
-            session_ttl_secs: 100,
             session_endpoint_port: 3341,
             revocation_poll_secs: 60,
         };

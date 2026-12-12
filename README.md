@@ -21,7 +21,7 @@ device A ←——→ cardmind-relay ←——→ device B
               (TLS ciphertext only)
 
 official deployment adds:
-  relay —— verify_token / revocations ——→ auth-service (loopback)
+  relay —— relay_session / verify_token / revocations ——→ auth-service (loopback)
 ```
 
 - `iroh-relay` speaks the stock iroh relay protocol: HTTPS `/relay` WebSocket,
@@ -52,10 +52,11 @@ Point the client at your relay URL (custom relay mode):
 https://relay.example.com
 ```
 
-With auth enabled (official relay), the client additionally configures its
-session token; the token travels as a standard
-`Authorization: Bearer` header on the relay handshake
-(`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
+With auth enabled (official relay), the client first exchanges its
+subscription token for a 30-day session token at the relay's `POST /session`
+endpoint (a proxy to auth-service, the single token issuer), then presents
+the session token as a standard `Authorization: Bearer` header on the relay
+handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 [docs/protocol.md](docs/protocol.md) for the full token flow.
 
 ## Deployment modes
@@ -105,8 +106,7 @@ explicit messages. Unknown fields are rejected.
 | `project_id` | string | — | project id in auth-service (enforced mode) |
 | `session_secret` | string | — | HS256 secret, UTF-8 or `hex:…`; `CARDMIND_SESSION_SECRET` env overrides |
 | `auth_service_url` | string | — | empty/absent = mock mode |
-| `session_ttl_secs` | int | 2592000 (30d) | session token validity |
-| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port |
+| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (proxies auth-service `relay_session`) |
 | `revocation_poll_secs` | int | 60 | revocation list poll interval |
 
 ## Deployment artifacts

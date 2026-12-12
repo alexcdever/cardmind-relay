@@ -29,10 +29,8 @@ auth_service_url = "http://127.0.0.1:8930"
 # EnvironmentFile) over writing it here — the env var takes precedence.
 # session_secret = "hex:00112233..."
 
-# How long session tokens are valid (seconds). Default: 30 days.
-session_ttl_secs = 2592000
-
-# Port of the session-token exchange endpoint (POST /session). Default 3341.
+# Port of the session-token exchange endpoint (POST /session, proxies to
+# auth-service relay_session). Default 3341.
 session_endpoint_port = 3341
 
 # Revocation list poll interval (seconds). Default 60.

@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use cardmind_relay::auth::{
-    AccessDecider, AuthClientError, AuthRuntime, AuthServiceApi, Revocation, RevocationList,
-    VerifyTokenResponse,
+    test_support::{sign_session, unix_now},
+    AccessDecider, AuthClientError, AuthRuntime, AuthServiceApi, RelaySessionResponse,
+    RevocationFeed, RevocationList, VerifyTokenResponse,
 };
 use cardmind_relay::config::AuthSection;
 use cardmind_relay::config::Config;
@@ -155,7 +156,7 @@ const PROJECT: &str = "proj-e2e";
 #[derive(Debug, Default)]
 struct StubAuth {
     verify_response: StdMutex<Option<VerifyTokenResponse>>,
-    revocations: StdMutex<Vec<Revocation>>,
+    feed: StdMutex<RevocationFeed>,
 }
 
 impl AuthServiceApi for StubAuth {
@@ -182,7 +183,31 @@ impl AuthServiceApi for StubAuth {
                     kind: None,
                     expires_at: None,
                     subscription_id: None,
+                    reason: None,
                 }))
+        })
+    }
+
+    fn relay_session<'a>(
+        &'a self,
+        _relay_token: &'a str,
+        _device_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = std::result::Result<RelaySessionResponse, AuthClientError>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            Ok(RelaySessionResponse {
+                valid: true,
+                session_token: Some("stub".into()),
+                subscription_id: Some("sub-stub".into()),
+                expires_at: Some(unix_now() + 3600),
+                reason: None,
+            })
         })
     }
 
@@ -191,48 +216,13 @@ impl AuthServiceApi for StubAuth {
         _since: i64,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = std::result::Result<Vec<Revocation>, AuthClientError>>
+            dyn std::future::Future<Output = std::result::Result<RevocationFeed, AuthClientError>>
                 + Send
                 + 'a,
         >,
     > {
-        Box::pin(async move { Ok(self.revocations.lock().unwrap().clone()) })
+        Box::pin(async move { Ok(self.feed.lock().unwrap().clone()) })
     }
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-}
-
-fn sign_session(sub: &str, secret: &[u8], exp: i64) -> String {
-    use jsonwebtoken::{encode, EncodingKey, Header};
-    use serde::Serialize;
-    #[derive(Serialize)]
-    struct Claims<'a> {
-        sub: &'a str,
-        pid: &'a str,
-        dev: &'a str,
-        kind: &'a str,
-        iat: i64,
-        exp: i64,
-    }
-    let claims = Claims {
-        sub,
-        pid: PROJECT,
-        dev: "dev-e2e",
-        kind: "session",
-        iat: unix_now(),
-        exp,
-    };
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(secret),
-    )
-    .unwrap()
 }
 
 /// Spin up a relay whose access control is an enforced AccessDecider backed
@@ -309,21 +299,24 @@ async fn e2e_auth_no_token_denied_valid_token_admitted_revocation_denied() -> Re
     );
 
     // 3. valid session token → admitted
-    let session = sign_session("sub-ok", SECRET, unix_now() + 3600);
+    let session = sign_session("sub-ok", PROJECT, SECRET, unix_now() + 3600);
     assert!(
         admitted(&url, Some(&session)).await,
         "valid session token must be admitted"
     );
 
     // 4. revoke the subscription → same session token now denied
-    revocations.revoke("sub-ok", unix_now());
+    revocations.apply(&RevocationFeed {
+        revoked_subscription_ids: vec!["sub-ok".into()],
+        server_time: unix_now(),
+    });
     assert!(
         !admitted(&url, Some(&session)).await,
         "revoked subscription must be denied"
     );
 
     // 5. expired session token → denied
-    let expired = sign_session("sub-other", SECRET, unix_now() - 10);
+    let expired = sign_session("sub-other", PROJECT, SECRET, unix_now() - 10);
     assert!(
         !admitted(&url, Some(&expired)).await,
         "expired session token must be denied"
