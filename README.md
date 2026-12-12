@@ -138,4 +138,5 @@ admission/revocation scenarios); see `tests/e2e.rs`.
 
 ## License
 
-MIT OR Apache-2.0
+Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at
+your option.
