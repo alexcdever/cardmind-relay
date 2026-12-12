@@ -21,7 +21,8 @@ device A ←——→ cardmind-relay ←——→ device B
               (TLS ciphertext only)
 
 official deployment adds:
-  relay —— relay_session / verify_token / revocations ——→ auth-service (loopback)
+  relay —— verify_token / revocations ——→ auth-service (loopback)
+  (session tokens are minted by the relay itself, with its own key)
 ```
 
 - `iroh-relay` speaks the stock iroh relay protocol: HTTPS `/relay` WebSocket,
@@ -54,9 +55,11 @@ https://relay.example.com
 
 With auth enabled (official relay), the client first exchanges its
 subscription token for a 30-day session token at the relay's `POST /session`
-endpoint (a proxy to auth-service, the single token issuer), then presents
-the session token as a standard `Authorization: Bearer` header on the relay
-handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
+endpoint: the relay verifies the subscription once against auth-service,
+then **signs the session token itself** — session tokens are the relay's
+own credentials, never minted or seen by auth-service. The client then
+presents the session token as a standard `Authorization: Bearer` header on
+the relay handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 [docs/protocol.md](docs/protocol.md) for the full token flow.
 
 ## Deployment modes
@@ -104,9 +107,9 @@ explicit messages. Unknown fields are rejected.
 | key | type | default | meaning |
 |---|---|---|---|
 | `project_id` | string | — | project id in auth-service (enforced mode) |
-| `session_secret` | string | — | HS256 secret, UTF-8 or `hex:…`; `CARDMIND_SESSION_SECRET` env overrides |
+| `session_signing_key` | string | — | relay's own HS256 session key, UTF-8, `hex:…` or `file:…`; `CARDMIND_SESSION_SIGNING_KEY` env overrides |
 | `auth_service_url` | string | — | empty/absent = mock mode |
-| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (proxies auth-service `relay_session`) |
+| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (verifies once via auth-service, then mints locally) |
 | `revocation_poll_secs` | int | 60 | revocation list poll interval |
 
 ## Deployment artifacts

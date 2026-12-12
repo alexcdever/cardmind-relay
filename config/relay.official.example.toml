@@ -24,13 +24,17 @@ project_id = "cardmind"
 # Base URL of auth-service. Runs on the same VPS, loopback-only.
 auth_service_url = "http://127.0.0.1:8930"
 
-# HS256 secret shared with auth-service for session token verification.
-# Prefer the CARDMIND_SESSION_SECRET environment variable (systemd
-# EnvironmentFile) over writing it here — the env var takes precedence.
-# session_secret = "hex:00112233..."
+# The relay's private HS256 key for signing and verifying its own session
+# tokens. Generate a random one; it is NOT shared with auth-service (which
+# never sees session tokens at all). Prefer the CARDMIND_SESSION_SIGNING_KEY
+# environment variable (systemd EnvironmentFile) over writing it here —
+# the env var takes precedence. A "file:/path" reference reads the key
+# from a file at startup.
+# session_signing_key = "hex:00112233..."
 
-# Port of the session-token exchange endpoint (POST /session, proxies to
-# auth-service relay_session). Default 3341.
+# Port of the session-token exchange endpoint (POST /session: verifies the
+# subscription token once via auth-service, then mints the session locally).
+# Default 3341.
 session_endpoint_port = 3341
 
 # Revocation list poll interval (seconds). Default 60.

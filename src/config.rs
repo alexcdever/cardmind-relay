@@ -114,13 +114,16 @@ pub struct AuthSection {
     #[serde(default)]
     pub project_id: Option<String>,
 
-    /// HS256 secret for locally verifying relay session tokens, given either
-    /// as a UTF-8 string or as hex (with the `hex:` prefix). Required in
-    /// enforced mode. Must be the same secret auth-service signs session
-    /// tokens with. Consider supplying it via `CARDMIND_SESSION_SECRET`
-    /// instead of the config file; the environment variable takes precedence.
+    /// The relay's private HS256 key for signing and verifying its own
+    /// session tokens. This key is the relay's alone — it is never shared
+    /// with auth-service, which has no minting authority over this relay.
+    /// Given either as a UTF-8 string, as hex (with the `hex:` prefix), or
+    /// as a file reference (`file:/path/to/key`, read once at startup).
+    /// Required in enforced mode. Consider supplying it via
+    /// `CARDMIND_SESSION_SIGNING_KEY` instead of the config file; the
+    /// environment variable takes precedence.
     #[serde(default)]
-    pub session_secret: Option<String>,
+    pub session_signing_key: Option<String>,
 
     /// Base URL of auth-service, e.g. "http://127.0.0.1:8930". Empty or
     /// omitted means **mock mode**: any non-empty token is accepted, no
@@ -167,11 +170,26 @@ impl AuthSection {
             .is_empty()
     }
 
-    /// Resolve the session secret, preferring the environment variable.
-    pub fn resolved_session_secret(&self) -> Option<Vec<u8>> {
-        let raw = std::env::var("CARDMIND_SESSION_SECRET")
+    /// Resolve the session signing key, preferring the environment variable.
+    ///
+    /// Accepts a raw UTF-8 string, a `hex:`-prefixed hex string, or a
+    /// `file:`-prefixed path whose contents (trailing whitespace trimmed)
+    /// are used as the key. Returns `None` when no key is configured at
+    /// all; read/decode failures also yield `None` so startup validation
+    /// reports them through the same missing-key fail-fast path.
+    pub fn resolved_session_signing_key(&self) -> Option<Vec<u8>> {
+        let raw = std::env::var("CARDMIND_SESSION_SIGNING_KEY")
             .ok()
-            .or_else(|| self.session_secret.clone())?;
+            .or_else(|| self.session_signing_key.clone())?;
+        if let Some(path) = raw.strip_prefix("file:") {
+            let contents = std::fs::read_to_string(path).ok()?;
+            let contents = contents.trim_end();
+            return if contents.is_empty() {
+                None
+            } else {
+                Some(contents.as_bytes().to_vec())
+            };
+        }
         if let Some(hexpart) = raw.strip_prefix("hex:") {
             return hex::decode(hexpart).ok();
         }
@@ -250,12 +268,17 @@ impl Config {
                         "auth is enforced (auth_service_url set) but auth.project_id is missing",
                     );
                 }
-                if auth.session_secret.is_none()
-                    && std::env::var("CARDMIND_SESSION_SECRET").is_err()
+                if auth.session_signing_key.is_none()
+                    && std::env::var("CARDMIND_SESSION_SIGNING_KEY").is_err()
                 {
                     problems.push(
-                        "auth is enforced but neither auth.session_secret nor the \
-                         CARDMIND_SESSION_SECRET environment variable is set",
+                        "auth is enforced but neither auth.session_signing_key nor the \
+                         CARDMIND_SESSION_SIGNING_KEY environment variable is set",
+                    );
+                } else if auth.resolved_session_signing_key().is_none() {
+                    problems.push(
+                        "auth.session_signing_key is configured but cannot be resolved \
+                         (unreadable file: path, invalid hex: encoding, or empty key file)",
                     );
                 }
                 if auth.revocation_poll_secs == 0 {
@@ -397,7 +420,7 @@ mod tests {
             r#"
             [auth]
             auth_service_url = "http://127.0.0.1:8930"
-            session_secret = "test-secret"
+            session_signing_key = "test-key"
             "#,
         )
         .expect_err("enforced auth without project_id must fail");
@@ -405,9 +428,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_enforced_auth_without_secret() {
+    fn rejects_enforced_auth_without_signing_key() {
         // Guard against a developer machine leaking the env var into the test.
-        if std::env::var("CARDMIND_SESSION_SECRET").is_ok() {
+        if std::env::var("CARDMIND_SESSION_SIGNING_KEY").is_ok() {
             return;
         }
         let err = Config::from_toml_str(
@@ -417,8 +440,25 @@ mod tests {
             project_id = "proj-1"
             "#,
         )
-        .expect_err("enforced auth without session secret must fail");
-        assert!(err.to_string().contains("session_secret"));
+        .expect_err("enforced auth without session signing key must fail");
+        assert!(err.to_string().contains("session_signing_key"));
+    }
+
+    #[test]
+    fn rejects_enforced_auth_with_unresolvable_signing_key() {
+        if std::env::var("CARDMIND_SESSION_SIGNING_KEY").is_ok() {
+            return;
+        }
+        let err = Config::from_toml_str(
+            r#"
+            [auth]
+            auth_service_url = "http://127.0.0.1:8930"
+            project_id = "proj-1"
+            session_signing_key = "file:/nonexistent/definitely-missing-key"
+            "#,
+        )
+        .expect_err("unreadable key file must fail fast");
+        assert!(err.to_string().contains("cannot be resolved"));
     }
 
     #[test]
@@ -439,7 +479,7 @@ mod tests {
             r#"
             [auth]
             project_id = "proj-1"
-            session_secret = "test-secret"
+            session_signing_key = "test-key"
             auth_service_url = "http://127.0.0.1:8930"
             "#,
         )
@@ -450,17 +490,41 @@ mod tests {
     }
 
     #[test]
-    fn session_secret_hex_prefix_decodes() {
+    fn session_signing_key_hex_prefix_decodes() {
         let auth = AuthSection {
             project_id: None,
-            session_secret: Some("hex:616263".to_string()),
+            session_signing_key: Some("hex:616263".to_string()),
             auth_service_url: None,
             session_endpoint_port: 3341,
             revocation_poll_secs: 60,
         };
         // env var must not interfere
-        if std::env::var("CARDMIND_SESSION_SECRET").is_err() {
-            assert_eq!(auth.resolved_session_secret(), Some(b"abc".to_vec()));
+        if std::env::var("CARDMIND_SESSION_SIGNING_KEY").is_err() {
+            assert_eq!(auth.resolved_session_signing_key(), Some(b"abc".to_vec()));
         }
+    }
+
+    #[test]
+    fn session_signing_key_file_prefix_reads_file() {
+        let dir =
+            std::env::temp_dir().join(format!("cardmind-relay-keytest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_path = dir.join("session-key");
+        std::fs::write(&key_path, "file-resident-key\n").unwrap();
+        let auth = AuthSection {
+            project_id: None,
+            session_signing_key: Some(format!("file:{}", key_path.display())),
+            auth_service_url: None,
+            session_endpoint_port: 3341,
+            revocation_poll_secs: 60,
+        };
+        if std::env::var("CARDMIND_SESSION_SIGNING_KEY").is_err() {
+            assert_eq!(
+                auth.resolved_session_signing_key(),
+                Some(b"file-resident-key".to_vec()),
+                "trailing newline must be trimmed"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

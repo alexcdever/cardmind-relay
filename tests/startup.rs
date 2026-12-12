@@ -78,7 +78,7 @@ async fn enforced_mode_starts_with_stub_service() {
     // revocation sync failures are non-fatal by design.
     let section = AuthSection {
         project_id: Some("proj-x".into()),
-        session_secret: Some("test-secret".into()),
+        session_signing_key: Some("test-key".into()),
         auth_service_url: Some("http://127.0.0.1:1".into()), // nothing listening
         session_endpoint_port: 0,
         revocation_poll_secs: 60,

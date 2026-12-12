@@ -1,6 +1,11 @@
 //! Authentication middleware for the official (paid) relay deployment.
 //!
-//! Contract with auth-service (aligned with auth-service `docs/api.md`):
+//! # Responsibility split — read before modifying this module
+//!
+//! Session tokens are the relay's *own* connection credentials: this relay
+//! **mints them itself**, signed with its private HS256 session signing key.
+//! auth-service never sees a session token and has no minting authority over
+//! this relay. auth-service provides exactly two services:
 //!
 //! ```text
 //! POST <auth_service_url>/projects/:id/verify_token
@@ -8,26 +13,27 @@
 //!   response: { "valid": bool, "kind": string|null, "expires_at": unix|null,
 //!               "subscription_id": string|null }
 //!
-//! POST <auth_service_url>/projects/:id/relay_session
-//!   request:  { "relay_token": "<jwt>", "device_id": string }
-//!   response: { "valid": true, "session_token": "<jwt>",
-//!               "subscription_id": string, "expires_at": unix }
-//!
 //! GET <auth_service_url>/projects/:id/revocations?since=<unix>
 //!   response: { "revoked_subscription_ids": [string],
 //!               "since": unix, "server_time": unix }
 //! ```
 //!
 //! Token flow:
-//! 1. The client exchanges its relay subscription token for a 30-day session
-//!    token via the relay's `POST /session` endpoint, which proxies to
-//!    auth-service `relay_session` — auth-service is the only party that
-//!    ever mints tokens.
-//! 2. Connections present the relay session token, which is verified
-//!    locally against the shared HS256 secret with no auth-service call.
+//! 1. First connection: the client posts its relay subscription token to the
+//!    relay's `POST /session` endpoint. The relay verifies it once against
+//!    auth-service `verify_token`, then **signs a 30-day session token
+//!    locally** with its own key and returns it.
+//! 2. Subsequent connections present the session token, verified locally
+//!    against the relay's own key plus the in-memory revocation blacklist —
+//!    no auth-service call happens at connect time.
 //! 3. The relay polls the revocation list and denies connections whose
 //!    subscription id was revoked. The `server_time` of the last response
 //!    is the `since` watermark for the next poll.
+//!
+//! Zero-storage commitment: the session signing key and the revocation
+//! blacklist live in memory only. A restart re-syncs revocations from
+//! `since=0` and invalidates nothing else — session tokens are stateless
+//! and stay valid across relay restarts as long as the key is unchanged.
 //!
 //! Mock mode (`auth_service_url` empty): any non-empty token is accepted.
 //! No verification calls are made. This mode exists for local development
@@ -49,26 +55,27 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iroh_relay::server::{Access, AccessControl, ClientRequest};
-use jsonwebtoken::{decode, DecodingKey, Validation};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::AuthSection;
 
-/// Claims of relay session tokens. Signed by auth-service with the project's
-/// HS256 secret (which the official relay shares); verified locally here.
+/// Session token validity: 30 days from issuance.
+pub const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
+
+/// Claims of relay session tokens. **Minted and verified by this relay
+/// alone** with its private HS256 session signing key; auth-service never
+/// sees them.
 ///
-/// Field names match the auth-service token module: `sub` = relay
-/// subscription id, `pid` = project id, `dev` = device id the session was
-/// issued to.
+/// `sub` = relay subscription id (as reported by auth-service
+/// `verify_token`), `dev` = device id the session was issued to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionClaims {
     pub sub: String,
-    pub pid: String,
     #[serde(default)]
     pub dev: String,
-    pub kind: String,
     pub iat: i64,
     pub exp: i64,
 }
@@ -78,6 +85,41 @@ fn unix_now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Sign a relay session token for a verified subscription. This is the
+/// relay's own minting operation — the only token this relay ever issues.
+fn sign_session_claims(
+    subscription_id: &str,
+    device_id: &str,
+    signing_key: &[u8],
+) -> Result<(String, SessionClaims), jsonwebtoken::errors::Error> {
+    let now = unix_now();
+    let claims = SessionClaims {
+        sub: subscription_id.to_string(),
+        dev: device_id.to_string(),
+        iat: now,
+        exp: now + SESSION_TTL_SECS,
+    };
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(signing_key),
+    )?;
+    Ok((token, claims))
+}
+
+/// Decode a session token against the relay's signing key, with the
+/// library-level `exp` check disabled so callers can tell expiry apart
+/// from other failures.
+fn decode_session_claims(
+    token: &str,
+    signing_key: &[u8],
+) -> Result<SessionClaims, jsonwebtoken::errors::Error> {
+    let mut validation = Validation::default();
+    validation.validate_exp = false;
+    validation.required_spec_claims.clear();
+    Ok(decode::<SessionClaims>(token, &DecodingKey::from_secret(signing_key), &validation)?.claims)
 }
 
 /// Behavior contract of the auth-service client, so tests can substitute a
@@ -90,18 +132,6 @@ pub trait AuthServiceApi: fmt::Debug + Send + Sync + 'static {
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<Output = Result<VerifyTokenResponse, AuthClientError>>
-                + Send
-                + 'a,
-        >,
-    >;
-
-    fn relay_session<'a>(
-        &'a self,
-        relay_token: &'a str,
-        device_id: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<RelaySessionResponse, AuthClientError>>
                 + Send
                 + 'a,
         >,
@@ -125,21 +155,6 @@ pub struct VerifyTokenResponse {
     #[serde(default)]
     pub subscription_id: Option<String>,
     /// Present when valid=false, e.g. "subscription revoked".
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
-/// Response of auth-service `POST /projects/:id/relay_session`, passed
-/// through the relay's session endpoint verbatim.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RelaySessionResponse {
-    pub valid: bool,
-    #[serde(default)]
-    pub session_token: Option<String>,
-    #[serde(default)]
-    pub subscription_id: Option<String>,
-    #[serde(default)]
-    pub expires_at: Option<i64>,
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -249,23 +264,6 @@ impl AuthServiceApi for HttpAuthService {
         })
     }
 
-    fn relay_session<'a>(
-        &'a self,
-        relay_token: &'a str,
-        device_id: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<RelaySessionResponse, AuthClientError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            let body = serde_json::json!({ "relay_token": relay_token, "device_id": device_id });
-            self.post("relay_session", &body).await
-        })
-    }
-
     fn fetch_revocations<'a>(
         &'a self,
         since: i64,
@@ -347,8 +345,9 @@ impl RevocationList {
 pub struct AccessDecider {
     /// None = mock mode (any non-empty token accepted).
     service: Option<Arc<dyn AuthServiceApi>>,
-    project_id: String,
-    session_secret: Option<Vec<u8>>,
+    /// The relay's own private HS256 key: session tokens are both minted
+    /// (at `POST /session`) and verified (at connect time) with it.
+    signing_key: Option<Vec<u8>>,
     revocations: Arc<RevocationList>,
 }
 
@@ -369,14 +368,12 @@ pub enum Verdict {
 impl AccessDecider {
     pub fn new_enforced(
         service: Arc<dyn AuthServiceApi>,
-        project_id: String,
-        session_secret: Vec<u8>,
+        signing_key: Vec<u8>,
         revocations: Arc<RevocationList>,
     ) -> Self {
         AccessDecider {
             service: Some(service),
-            project_id,
-            session_secret: Some(session_secret),
+            signing_key: Some(signing_key),
             revocations,
         }
     }
@@ -384,10 +381,22 @@ impl AccessDecider {
     pub fn new_mock() -> Self {
         AccessDecider {
             service: None,
-            project_id: String::new(),
-            session_secret: None,
+            signing_key: None,
             revocations: Arc::new(RevocationList::default()),
         }
+    }
+
+    /// Mint a session token for a subscription id. Returns `None` when the
+    /// subscription is already on the local revocation blacklist — a revoked
+    /// subscription must never gain a fresh session.
+    pub fn sign_session(&self, subscription_id: &str, device_id: &str) -> Option<String> {
+        if self.revocations.is_revoked(subscription_id) {
+            return None;
+        }
+        let key = self.signing_key.as_ref()?;
+        sign_session_claims(subscription_id, device_id, key)
+            .ok()
+            .map(|(token, _)| token)
     }
 
     /// Evaluate the bearer token a client presented.
@@ -405,21 +414,10 @@ impl AccessDecider {
             return Verdict::MockOk;
         };
 
-        // 1. Session tokens — the normal path — are verified locally and
-        //    never hit auth-service.
-        if let Some(secret) = &self.session_secret {
-            if let Ok(data) = decode::<SessionClaims>(
-                token,
-                &DecodingKey::from_secret(secret),
-                &Validation::default(),
-            ) {
-                let claims = data.claims;
-                if claims.kind != "session" {
-                    return Verdict::Denied("token kind is not a relay session".into());
-                }
-                if claims.pid != self.project_id {
-                    return Verdict::Denied("session token belongs to a different project".into());
-                }
+        // 1. Session tokens — the normal path — are verified locally against
+        //    the relay's own signing key and never hit auth-service.
+        if let Some(key) = &self.signing_key {
+            if let Ok(claims) = decode_session_claims(token, key) {
                 if claims.exp <= unix_now() {
                     return Verdict::Denied(
                         "session token expired; renew it via POST /session".into(),
@@ -513,17 +511,16 @@ impl AuthRuntime {
             (Arc::new(AccessDecider::new_mock()), None)
         } else {
             let project_id = section.project_id.clone().expect("validated");
-            let secret = section
-                .resolved_session_secret()
-                .expect("validated: session secret present");
+            let signing_key = section
+                .resolved_session_signing_key()
+                .expect("validated: session signing key present");
             let service: Arc<dyn AuthServiceApi> = Arc::new(
                 HttpAuthService::new(section.auth_service_url.as_deref().unwrap(), &project_id)
                     .map_err(|e| anyhow::anyhow!("failed to build auth-service client: {e}"))?,
             );
             let decider = Arc::new(AccessDecider::new_enforced(
                 service.clone(),
-                project_id,
-                secret,
+                signing_key,
                 revocations.clone(),
             ));
 
@@ -593,11 +590,11 @@ impl AuthRuntime {
 
     /// Spawn the session-token endpoint (`POST /session`).
     ///
-    /// In enforced mode this endpoint proxies to auth-service
-    /// `POST /projects/:id/relay_session`: auth-service is the single issuer
-    /// of session tokens and the single holder of minting authority — the
-    /// relay only verifies. In mock mode it answers a synthetic unsigned
-    /// token for local development.
+    /// In enforced mode this endpoint verifies the presented subscription
+    /// token once against auth-service `verify_token` and then **mints the
+    /// session token locally** with the relay's own signing key — the relay
+    /// is the sole issuer of its session credentials. In mock mode it
+    /// answers a synthetic unsigned token for local development.
     pub async fn spawn_session_endpoint(self: &Arc<Self>) -> anyhow::Result<()> {
         let addr = std::net::SocketAddr::from(([0, 0, 0, 0], self.session_endpoint_port));
         let this = self.clone();
@@ -651,9 +648,8 @@ async fn sync_revocations_once(
 
 #[derive(Debug, Deserialize)]
 struct SessionRequest {
-    /// The relay subscription token to exchange. Accepts both the historical
-    /// field name `token` and the auth-service name `relay_token`.
-    #[serde(default, alias = "relay_token")]
+    /// The relay subscription token to exchange.
+    #[serde(default)]
     token: String,
     #[serde(default)]
     device_id: Option<String>,
@@ -678,7 +674,7 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
         let Some(service) = runtime.service.clone() else {
             // Mock mode: no issuer exists. Return a synthetic token shape so
             // local client development can exercise the flow end to end.
-            let expires_at = unix_now() + 30 * 24 * 3600;
+            let expires_at = unix_now() + SESSION_TTL_SECS;
             return (
                 StatusCode::OK,
                 axum::Json(serde_json::json!({
@@ -689,27 +685,70 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
                 })),
             );
         };
-        match service.relay_session(&body.token, &device_id).await {
-            Ok(resp) => {
-                let code = if resp.valid {
-                    StatusCode::OK
-                } else {
-                    StatusCode::UNAUTHORIZED
-                };
-                let value = serde_json::to_value(&resp)
-                    .unwrap_or_else(|_| serde_json::json!({"valid": false}));
-                (code, axum::Json(value))
-            }
+
+        // The relay verifies the subscription token exactly once, here at
+        // issuance time. Everything after this point is local.
+        let verification = match service.verify_token(&body.token, Some("relay")).await {
+            Ok(v) => v,
             Err(err) => {
-                tracing::warn!(error = %err, "auth-service relay_session call failed");
-                (
+                tracing::warn!(error = %err, "auth-service verify_token call failed");
+                return (
                     StatusCode::SERVICE_UNAVAILABLE,
                     axum::Json(serde_json::json!({
                         "valid": false,
                         "reason": "authentication service temporarily unavailable; retry later",
                     })),
-                )
+                );
             }
+        };
+
+        if !verification.valid {
+            let reason = verification
+                .reason
+                .as_deref()
+                .unwrap_or("token is not a valid relay subscription token");
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({
+                    "valid": false,
+                    "reason": reason,
+                })),
+            );
+        }
+
+        let Some(subscription_id) = verification.subscription_id.clone() else {
+            // A valid verdict without a subscription id cannot be turned
+            // into a session — treat it as a malformed auth-service answer.
+            tracing::warn!("auth-service verify_token: valid verdict without subscription_id");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "valid": false,
+                    "reason": "authentication service temporarily unavailable; retry later",
+                })),
+            );
+        };
+
+        // Mint the session locally with the relay's own signing key.
+        // `sign_session` refuses subscriptions already on the revocation
+        // blacklist, so a revoked sub cannot re-enter through issuance.
+        match runtime.decider.sign_session(&subscription_id, &device_id) {
+            Some(session_token) => (
+                StatusCode::OK,
+                axum::Json(serde_json::json!({
+                    "valid": true,
+                    "session_token": session_token,
+                    "subscription_id": subscription_id,
+                    "expires_at": unix_now() + SESSION_TTL_SECS,
+                })),
+            ),
+            None => (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({
+                    "valid": false,
+                    "reason": "subscription revoked; renew your subscription",
+                })),
+            ),
         }
     }
 
@@ -797,14 +836,15 @@ fn conn_key(id: iroh_relay::server::ConnectionId) -> u64 {
     id.to_string().parse().unwrap_or(u64::MAX)
 }
 
-/// Test support shared with the integration tests: sign a session token the
-/// way auth-service would. Not part of the production code path — the relay
-/// itself never signs anything — but always compiled so integration tests
-/// can use it without feature flags.
+/// Test support shared with the integration tests. Not part of the
+/// production connection path — production mints sessions only inside
+/// `POST /session` — but always compiled so integration tests can sign
+/// sessions without feature flags.
 pub mod test_support {
-    use super::SessionClaims;
     use jsonwebtoken::{encode, EncodingKey, Header};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::SessionClaims;
 
     pub fn unix_now() -> i64 {
         SystemTime::now()
@@ -813,19 +853,20 @@ pub mod test_support {
             .as_secs() as i64
     }
 
-    pub fn sign_session(sub: &str, project: &str, secret: &[u8], exp: i64) -> String {
+    /// Sign a session token exactly the way the relay itself does at
+    /// issuance time. `exp` is given explicitly so tests can build expired
+    /// tokens.
+    pub fn sign_session(sub: &str, signing_key: &[u8], exp: i64) -> String {
         let claims = SessionClaims {
             sub: sub.to_string(),
-            pid: project.to_string(),
             dev: "dev-test".to_string(),
-            kind: "session".to_string(),
             iat: unix_now(),
             exp,
         };
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(secret),
+            &EncodingKey::from_secret(signing_key),
         )
         .unwrap()
     }
@@ -840,8 +881,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
 
-    const SECRET: &[u8] = b"test-secret-for-unit-tests";
-    const PROJECT: &str = "proj-test";
+    const KEY: &[u8] = b"test-signing-key-for-unit-tests";
 
     use test_support::{sign_session, unix_now as now};
 
@@ -885,28 +925,6 @@ mod tests {
             })
         }
 
-        fn relay_session<'a>(
-            &'a self,
-            _relay_token: &'a str,
-            _device_id: &'a str,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<RelaySessionResponse, AuthClientError>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async move {
-                Ok(RelaySessionResponse {
-                    valid: true,
-                    session_token: Some("stub-session".into()),
-                    subscription_id: Some("sub-stub".into()),
-                    expires_at: Some(now() + 3600),
-                    reason: None,
-                })
-            })
-        }
-
         fn fetch_revocations<'a>(
             &'a self,
             _since: i64,
@@ -925,15 +943,15 @@ mod tests {
         service: Arc<dyn AuthServiceApi>,
         revocations: Arc<RevocationList>,
     ) -> AccessDecider {
-        AccessDecider::new_enforced(service, PROJECT.to_string(), SECRET.to_vec(), revocations)
+        AccessDecider::new_enforced(service, KEY.to_vec(), revocations)
     }
 
     #[tokio::test]
-    async fn valid_session_token_admitted_without_service_call() {
+    async fn relay_signed_session_verifies_locally_without_service_call() {
         let service = Arc::new(StubService::default());
         let revocations = Arc::new(RevocationList::default());
         let decider = enforced_decider(service.clone(), revocations);
-        let token = sign_session("sub-1", PROJECT, SECRET, now() + 3600);
+        let token = sign_session("sub-1", KEY, now() + 3600);
         let verdict = decider.evaluate(Some(&token)).await;
         assert_eq!(verdict, Verdict::SessionOk);
         assert_eq!(
@@ -944,10 +962,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn decider_mints_session_it_can_verify() {
+        // The exact issuance path: mint with the decider's own key, then
+        // evaluate — proving signing and verification use the same key.
+        let service = Arc::new(StubService::default());
+        let revocations = Arc::new(RevocationList::default());
+        let decider = enforced_decider(service.clone(), revocations);
+        let token = decider
+            .sign_session("sub-1", "dev-1")
+            .expect("minting succeeds");
+        let verdict = decider.evaluate(Some(&token)).await;
+        assert_eq!(verdict, Verdict::SessionOk);
+        assert_eq!(*service.verify_calls.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn decider_refuses_to_mint_for_revoked_subscription() {
+        let service = Arc::new(StubService::default());
+        let revocations = Arc::new(RevocationList::default());
+        revocations.apply(&RevocationFeed {
+            revoked_subscription_ids: vec!["sub-revoked".into()],
+            server_time: now(),
+        });
+        let decider = enforced_decider(service, revocations);
+        assert!(
+            decider.sign_session("sub-revoked", "dev-1").is_none(),
+            "a revoked subscription must never gain a fresh session"
+        );
+    }
+
+    #[tokio::test]
     async fn expired_session_token_denied() {
         let service = Arc::new(StubService::default());
         let decider = enforced_decider(service.clone(), Arc::new(RevocationList::default()));
-        let token = sign_session("sub-1", PROJECT, SECRET, now() - 10);
+        let token = sign_session("sub-1", KEY, now() - 10);
         let verdict = decider.evaluate(Some(&token)).await;
         assert!(
             matches!(verdict, Verdict::Denied(ref r) if r.contains("expired")),
@@ -966,7 +1014,7 @@ mod tests {
             reason: None,
         });
         let decider = enforced_decider(service, Arc::new(RevocationList::default()));
-        let token = sign_session("sub-1", PROJECT, b"wrong-secret", now() + 100);
+        let token = sign_session("sub-1", b"wrong-key", now() + 100);
         let verdict = decider.evaluate(Some(&token)).await;
         assert!(matches!(verdict, Verdict::Denied(_)), "got {verdict:?}");
     }
@@ -980,7 +1028,7 @@ mod tests {
             server_time: now(),
         });
         let decider = enforced_decider(service, revocations);
-        let token = sign_session("sub-revoked", PROJECT, SECRET, now() + 3600);
+        let token = sign_session("sub-revoked", KEY, now() + 3600);
         let verdict = decider.evaluate(Some(&token)).await;
         assert!(
             matches!(verdict, Verdict::Denied(ref r) if r.contains("revoked")),
@@ -1051,16 +1099,21 @@ mod tests {
 
     #[test]
     fn session_claims_round_trip() {
-        let token = sign_session("sub-7", PROJECT, SECRET, now() + 3600);
-        let data = decode::<SessionClaims>(
-            &token,
-            &DecodingKey::from_secret(SECRET),
-            &Validation::default(),
-        )
-        .unwrap();
-        assert_eq!(data.claims.sub, "sub-7");
-        assert_eq!(data.claims.pid, PROJECT);
-        assert_eq!(data.claims.kind, "session");
+        let token = sign_session("sub-7", KEY, now() + 3600);
+        let claims = decode_session_claims(&token, KEY).unwrap();
+        assert_eq!(claims.sub, "sub-7");
+        assert_eq!(claims.dev, "dev-test");
+        assert!(claims.exp > now());
+    }
+
+    #[test]
+    fn minted_session_has_thirty_day_validity() {
+        let service: Arc<dyn AuthServiceApi> = Arc::new(StubService::default());
+        let decider =
+            AccessDecider::new_enforced(service, KEY.to_vec(), Arc::new(RevocationList::default()));
+        let token = decider.sign_session("sub-1", "dev-1").unwrap();
+        let claims = decode_session_claims(&token, KEY).unwrap();
+        assert_eq!(claims.exp - claims.iat, SESSION_TTL_SECS);
     }
 
     #[test]

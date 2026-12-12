@@ -17,5 +17,5 @@ services:
       - /etc/letsencrypt/live/relay.example.com:/etc/cardmind-relay/certs:ro
     environment:
       # Only needed for the official deployment with enforced auth:
-      # CARDMIND_SESSION_SECRET: "change-me"
+      # CARDMIND_SESSION_SIGNING_KEY: "change-me"
       RUST_LOG: info

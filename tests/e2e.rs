@@ -9,8 +9,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cardmind_relay::auth::{
     test_support::{sign_session, unix_now},
-    AccessDecider, AuthClientError, AuthRuntime, AuthServiceApi, RelaySessionResponse,
-    RevocationFeed, RevocationList, VerifyTokenResponse,
+    AccessDecider, AuthClientError, AuthRuntime, AuthServiceApi, RevocationFeed, RevocationList,
+    VerifyTokenResponse,
 };
 use cardmind_relay::config::AuthSection;
 use cardmind_relay::config::Config;
@@ -150,8 +150,7 @@ async fn e2e_two_endpoints_exchange_ciphertext_via_relay() -> Result<()> {
 
 use std::sync::Mutex as StdMutex;
 
-const SECRET: &[u8] = b"e2e-test-secret";
-const PROJECT: &str = "proj-e2e";
+const KEY: &[u8] = b"e2e-test-secret";
 
 #[derive(Debug, Default)]
 struct StubAuth {
@@ -188,29 +187,6 @@ impl AuthServiceApi for StubAuth {
         })
     }
 
-    fn relay_session<'a>(
-        &'a self,
-        _relay_token: &'a str,
-        _device_id: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = std::result::Result<RelaySessionResponse, AuthClientError>,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            Ok(RelaySessionResponse {
-                valid: true,
-                session_token: Some("stub".into()),
-                subscription_id: Some("sub-stub".into()),
-                expires_at: Some(unix_now() + 3600),
-                reason: None,
-            })
-        })
-    }
-
     fn fetch_revocations<'a>(
         &'a self,
         _since: i64,
@@ -242,8 +218,7 @@ async fn start_enforced_relay(
 
     let decider = Arc::new(AccessDecider::new_enforced(
         service,
-        PROJECT.to_string(),
-        SECRET.to_vec(),
+        KEY.to_vec(),
         revocations,
     ));
     let meta = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -298,8 +273,8 @@ async fn e2e_auth_no_token_denied_valid_token_admitted_revocation_denied() -> Re
         "invalid token must be denied"
     );
 
-    // 3. valid session token → admitted
-    let session = sign_session("sub-ok", PROJECT, SECRET, unix_now() + 3600);
+    // 3. valid session token, minted with the relay's own key → admitted
+    let session = sign_session("sub-ok", KEY, unix_now() + 3600);
     assert!(
         admitted(&url, Some(&session)).await,
         "valid session token must be admitted"
@@ -316,7 +291,7 @@ async fn e2e_auth_no_token_denied_valid_token_admitted_revocation_denied() -> Re
     );
 
     // 5. expired session token → denied
-    let expired = sign_session("sub-other", PROJECT, SECRET, unix_now() - 10);
+    let expired = sign_session("sub-other", KEY, unix_now() - 10);
     assert!(
         !admitted(&url, Some(&expired)).await,
         "expired session token must be denied"
