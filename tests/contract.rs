@@ -221,12 +221,11 @@ async fn revocation_sync_applies_feed_and_advances_watermark() {
     };
     let runtime = AuthRuntime::start(&section).await.expect("runtime starts");
 
-    let result = runtime
+    runtime
         .sync_revocations_now()
         .await
         .expect("enforced mode")
         .expect("sync succeeds");
-    let _ = result;
     assert!(runtime.revocations().is_revoked("sub-evil"));
     assert!(!runtime.revocations().is_revoked("sub-contract"));
     // watermark = server_time of the response, per the api.md contract
