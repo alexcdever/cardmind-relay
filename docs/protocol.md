@@ -165,8 +165,8 @@ Relay decision procedure (enforced mode):
 
 1. No token → **deny** `authentication required…`
 2. Token verifies as a session token against the relay's own signing key:
-   - `exp` passed → deny `session token expired; renew it via /session`
-   - `sub` in revocation blacklist → deny `license revoked…`
+   - `exp` passed → deny `session token expired; renew it via POST /session`
+   - `sub` in revocation blacklist → deny `subscription revoked…`
    - otherwise **admit** — *no licensing-service call happens*
 3. Otherwise treated as a license presented directly (off the normal path —
    the client should have exchanged it at `/session`):
@@ -229,7 +229,8 @@ INFO relay connection denied    peer=1a2b3c4d… reason="session token expired�
 |---|---|---|
 | `authentication required` | no token presented | obtain session token first |
 | `session token expired` | 30-day session over | `POST /session` with the license |
-| `license expired` | license lapsed | renew |
-| `license revoked` | revoked by operator | renew / contact support |
+| `license expired` | license (presented directly) lapsed | renew |
+| `subscription revoked` | session valid but subscription revoked | renew / contact support |
+| `license revoked` | license (presented directly) revoked by operator | renew / contact support |
 | `token is not a valid relay session` | bad/expired token | re-login / re-run `POST /session` |
 | `authentication service temporarily unavailable` | relay can't reach licensing-service | retry later |
