@@ -159,10 +159,11 @@ struct StubAuth {
 }
 
 impl AuthServiceApi for StubAuth {
-    fn verify_token<'a>(
+    fn verify_license<'a>(
         &'a self,
-        _token: &'a str,
+        _license: &'a str,
         _kind: Option<&'a str>,
+        _device_id: Option<&'a str>,
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<
@@ -202,14 +203,14 @@ impl AuthServiceApi for StubAuth {
 }
 
 /// Spin up a relay whose access control is an enforced AccessDecider backed
-/// by the stub auth-service. We bypass the revocation-sync HTTP machinery
+/// by the stub licensing-service. We bypass the revocation-sync HTTP machinery
 /// and drive revocation state directly, because what is under test is the
 /// admission behavior at connect time.
 async fn start_enforced_relay(
     service: Arc<dyn AuthServiceApi>,
     revocations: Arc<RevocationList>,
 ) -> (relay::RunningRelay, String) {
-    // Config-level enforced auth requires an HTTP auth-service; for the
+    // Config-level enforced auth requires an HTTP licensing-service; for the
     // end-to-end admission tests we wire the decider straight in through a
     // plaintext relay config and swap the access control in by hand.
     let cfg = relay_config("");

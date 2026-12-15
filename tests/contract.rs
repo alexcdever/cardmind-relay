@@ -1,7 +1,7 @@
-//! HTTP contract tests: a fake auth-service on loopback verifies that the
-//! relay speaks exactly the two shapes auth-service still provides —
-//! `verify_token` and `revocations` — and that the relay mints its own
-//! session tokens locally.
+//! HTTP contract tests: a fake licensing-service on loopback verifies that
+//! the relay speaks exactly the two shapes licensing-service provides —
+//! `verify_license` and `revocations`, both behind a verification-tier
+//! Bearer key — and that the relay mints its own session tokens locally.
 
 use std::sync::Arc;
 
@@ -14,12 +14,16 @@ use cardmind_relay::auth::{AuthRuntime, AuthServiceApi, HttpAuthService, SESSION
 use cardmind_relay::config::AuthSection;
 
 const KEY: &[u8] = b"contract-test-signing-key";
+/// The verification-tier key the fake licensing-service demands.
+const API_KEY: &str = "contract-test-api-key";
 
-/// Fake auth-service state: only what the post-correction contract needs.
+/// Fake licensing-service state: only what the relay-side contract needs.
 #[derive(Clone, Default)]
 struct FakeAuth {
-    /// Captured verify_token request bodies, for shape assertions.
+    /// Captured verify_license request bodies, for shape assertions.
     verify_seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    /// Captured Authorization headers seen on verify_license calls.
+    auth_headers_seen: Arc<std::sync::Mutex<Vec<Option<String>>>>,
     /// Subscription ids the fake reports as revoked.
     revoked: Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -27,23 +31,32 @@ struct FakeAuth {
 async fn spawn_fake_auth() -> (String, FakeAuth) {
     let state = FakeAuth::default();
 
-    async fn verify_token(
+    async fn verify_license(
         Path(_pid): Path<String>,
         axum::extract::State(st): axum::extract::State<FakeAuth>,
+        headers: axum::http::HeaderMap,
         Json(body): Json<Value>,
     ) -> Json<Value> {
         st.verify_seen.lock().unwrap().push(body.clone());
-        // Contract: always 200, verdict in the body.
-        let valid = body["token"] == "good-relay-token";
+        st.auth_headers_seen.lock().unwrap().push(
+            headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
+        );
+        // Contract: licensing-service always answers 200 on this endpoint;
+        // the verdict lives in the body. The Bearer key check is normally
+        // middleware — here we just record the header for the assertion.
+        let valid = body["license"] == "good-license";
         if valid {
             Json(json!({
                 "valid": true,
-                "kind": "relay",
+                "kind": "purchase",
                 "subscription_id": "sub-contract",
                 "expires_at": 1999999999i64,
             }))
         } else {
-            Json(json!({ "valid": false, "reason": "subscription revoked" }))
+            Json(json!({ "valid": false, "reason": "revoked" }))
         }
     }
 
@@ -51,13 +64,11 @@ async fn spawn_fake_auth() -> (String, FakeAuth) {
         axum::extract::State(st): axum::extract::State<FakeAuth>,
         Query(q): Query<std::collections::HashMap<String, String>>,
     ) -> Json<Value> {
-        // Contract: server_time is the watermark the relay must use next.
+        // Contract: licensing-service answers the COMPLETE revocation
+        // snapshot regardless of `since` (incremental filtering had a
+        // same-second watermark gap). `since` is echoed, never applied.
         let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
-        let ids: Vec<String> = if since == 0 {
-            st.revoked.lock().unwrap().clone()
-        } else {
-            vec![]
-        };
+        let ids: Vec<String> = st.revoked.lock().unwrap().clone();
         Json(json!({
             "revoked_subscription_ids": ids,
             "since": since,
@@ -65,10 +76,10 @@ async fn spawn_fake_auth() -> (String, FakeAuth) {
         }))
     }
 
-    // Deliberately no session-issuance or refresh routes: auth-service only
-    // verifies subscription tokens and serves the revocation list.
+    // Deliberately no session-issuance or refresh routes: licensing-service
+    // only verifies licenses and serves the revocation list.
     let app = axum::Router::new()
-        .route("/projects/{id}/verify_token", post(verify_token))
+        .route("/projects/{id}/verify_license", post(verify_license))
         .route("/projects/{id}/revocations", get(revocations))
         .with_state(state.clone());
 
@@ -81,27 +92,40 @@ async fn spawn_fake_auth() -> (String, FakeAuth) {
 }
 
 #[tokio::test]
-async fn http_client_matches_auth_service_shapes() {
-    let (base, _fake) = spawn_fake_auth().await;
-    let client = HttpAuthService::new(&base, "proj-contract").expect("client builds");
+async fn http_client_matches_licensing_service_shapes() {
+    let (base, fake) = spawn_fake_auth().await;
+    let client = HttpAuthService::new(&base, "proj-contract", API_KEY).expect("client builds");
 
-    // verify_token round trip
+    // verify_license round trip
     let resp = client
-        .verify_token("good-relay-token", Some("relay"))
+        .verify_license("good-license", None, Some("dev-1"))
         .await
-        .expect("verify_token");
+        .expect("verify_license");
     assert!(resp.valid);
     assert_eq!(resp.subscription_id.as_deref(), Some("sub-contract"));
     assert_eq!(resp.expires_at, Some(1999999999));
 
     let bad = client
-        .verify_token("bad-token", Some("relay"))
+        .verify_license("bad-license", None, None)
         .await
-        .expect("verify_token bad");
+        .expect("verify_license bad");
     assert!(!bad.valid);
-    assert_eq!(bad.reason.as_deref(), Some("subscription revoked"));
+    assert_eq!(bad.reason.as_deref(), Some("revoked"));
 
-    // revocations: exact api.md shape parses; watermark data present
+    // every verification-tier call carries the Bearer key
+    let expected = format!("Bearer {API_KEY}");
+    {
+        let headers = fake.auth_headers_seen.lock().unwrap();
+        assert!(
+            headers.len() >= 2
+                && headers
+                    .iter()
+                    .all(|h| h.as_deref() == Some(expected.as_str())),
+            "all verify_license calls must carry the Bearer key, got {headers:?}"
+        );
+    }
+
+    // revocations: exact api.md shape parses; server_time present
     let feed = client.fetch_revocations(0).await.expect("revocations");
     assert_eq!(feed.server_time, 1765500000);
 }
@@ -134,6 +158,7 @@ fn enforced_section(base: &str, port: u16) -> AuthSection {
         project_id: Some("proj-contract".into()),
         session_signing_key: Some(String::from_utf8_lossy(KEY).into_owned()),
         auth_service_url: Some(base.to_string()),
+        auth_service_api_key: Some(API_KEY.into()),
         session_endpoint_port: port,
         revocation_poll_secs: 3600,
     }
@@ -156,7 +181,7 @@ async fn session_endpoint_mints_session_locally() {
     // HTTP-level exchange, exactly as a CardMind client would do it.
     let resp = http_client()
         .post(format!("http://127.0.0.1:{port}/session"))
-        .json(&json!({ "token": "good-relay-token", "device_id": "dev-1" }))
+        .json(&json!({ "license": "good-license", "device_id": "dev-1" }))
         .send()
         .await
         .expect("POST /session");
@@ -170,7 +195,7 @@ async fn session_endpoint_mints_session_locally() {
         .to_string();
 
     // The token is minted by the relay itself: it must verify against the
-    // relay's own signing key — NOT against anything auth-service holds.
+    // relay's own signing key — NOT against anything licensing-service holds.
     let claims = jsonwebtoken::decode::<cardmind_relay::auth::SessionClaims>(
         &session_token,
         &jsonwebtoken::DecodingKey::from_secret(KEY),
@@ -192,7 +217,7 @@ async fn session_endpoint_mints_session_locally() {
     );
 
     // The minted session token is admitted locally with no further
-    // auth-service round trip.
+    // licensing-service round trip.
     let verdict = runtime.decider().evaluate(Some(&session_token)).await;
     assert_eq!(
         verdict,
@@ -200,19 +225,21 @@ async fn session_endpoint_mints_session_locally() {
         "relay-minted session must be admitted"
     );
 
-    // auth-service only ever saw verify_token calls — never a token mint.
+    // licensing-service saw exactly the api.md shape: license plus the
+    // forwarded device_id (device registration is licensing-service's
+    // device-limit enforcement), and no `kind` constraint.
     let seen = fake.verify_seen.lock().unwrap();
-    let first = seen.first().expect("verify_token was called");
-    assert_eq!(first["token"], "good-relay-token");
-    assert_eq!(first["kind"], "relay");
+    let first = seen.first().expect("verify_license was called");
+    assert_eq!(first["license"], "good-license");
+    assert_eq!(first["device_id"], "dev-1");
     assert!(
-        first.get("device_id").is_none(),
-        "device_id is the relay's business, not auth-service's"
+        first.get("kind").is_none() || first["kind"].is_null(),
+        "the relay does not constrain license kind: {first:?}"
     );
 }
 
 #[tokio::test]
-async fn session_endpoint_denies_invalid_relay_token_without_minting() {
+async fn session_endpoint_denies_invalid_license_without_minting() {
     let (base, _fake) = spawn_fake_auth().await;
     let port = free_port();
     let runtime = Arc::new(
@@ -225,23 +252,23 @@ async fn session_endpoint_denies_invalid_relay_token_without_minting() {
         .await
         .expect("session endpoint spawns");
 
-    // invalid token → 401, no session token in the response
+    // invalid license → 401, no session token in the response
     let resp = http_client()
         .post(format!("http://127.0.0.1:{port}/session"))
-        .json(&json!({ "token": "bad-token", "device_id": "dev-1" }))
+        .json(&json!({ "license": "bad-license", "device_id": "dev-1" }))
         .send()
         .await
-        .expect("POST /session bad token");
+        .expect("POST /session bad license");
     assert_eq!(resp.status(), 401);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["valid"], false);
-    assert_eq!(body["reason"], "subscription revoked");
+    assert_eq!(body["reason"], "revoked");
     assert!(
         body.get("session_token").is_none(),
-        "an invalid relay token must never yield a session token"
+        "an invalid license must never yield a session token"
     );
 
-    // missing token → 400, never reaches auth-service
+    // missing license → 400, never reaches licensing-service
     let resp = http_client()
         .post(format!("http://127.0.0.1:{port}/session"))
         .json(&json!({ "device_id": "dev-1" }))
@@ -272,7 +299,7 @@ async fn revoked_subscription_session_denied_after_sync() {
         cardmind_relay::auth::Verdict::SessionOk,
     );
 
-    // auth-service now revokes the subscription; the relay learns it on the
+    // licensing-service now revokes the subscription; the relay learns it on the
     // next revocation sync.
     fake.revoked
         .lock()
@@ -309,6 +336,7 @@ async fn revocation_sync_applies_feed_and_advances_watermark() {
         project_id: Some("proj-contract".into()),
         session_signing_key: Some(String::from_utf8_lossy(KEY).into_owned()),
         auth_service_url: Some(base),
+        auth_service_api_key: Some(API_KEY.into()),
         session_endpoint_port: 0,
         revocation_poll_secs: 3600, // background loop irrelevant; we sync manually
     };

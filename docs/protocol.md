@@ -1,11 +1,14 @@
-# cardmind-relay protocol — client ↔ relay ↔ auth-service
+# cardmind-relay protocol — client ↔ relay ↔ licensing-service
 
-> Status: MVP contract. The responsibility split is deliberate: **the relay
-> mints its own session tokens**; auth-service only verifies subscription
-> tokens (`verify_token`) and serves the revocation list (`revocations`).
-> The relay implements against auth-service `docs/api.md` (developed in
-> parallel in `alexcdever/auth-service`); where the two diverge, the api.md
-> shapes win.
+> Status: implemented contract, verified end-to-end against a live
+> licensing-service instance. The responsibility split is deliberate: **the
+> relay mints its own session tokens**; licensing-service only verifies
+> licenses (`verify_license`) and serves the revocation list (`revocations`).
+> The relay implements against licensing-service `docs/api.md` (developed in
+> `alexcdever/licensing-service`); where the two diverge, the api.md shapes
+> win. Every licensing-service call carries `Authorization: Bearer <key>`
+> with a verification-tier key — the global relay key or the project's
+> verify key, per licensing-service `docs/api.md`.
 
 ## 0. Threat model in one paragraph
 
@@ -50,26 +53,28 @@ conveyances (`RelayConfig::with_auth_token` in iroh ≥ 1.4).
 
 ## 3. Token types
 
-### 3.1 Subscription token (issued by auth-service)
+### 3.1 License (issued by licensing-service)
 
-HS256 JWT. Claims (matching auth-service `TokenClaims`):
+HS256 JWT signed with the project's secret — licensing-service is its sole
+issuer; the relay never validates this signature itself, it delegates to
+`verify_license`. Claims (matching licensing-service `LicenseClaims`):
 
 ```json
 {
   "sub": "<subscription-id>",
   "pid": "<project-id>",
-  "kind": "relay",
+  "kind": "<plan-code, e.g. purchase>",
   "dl": 5,
   "iat": 1765000000,
-  "exp": 1767600000
+  "exp": 1767600000   // omitted for permanent licenses
 }
 ```
 
 ### 3.2 Relay session token (used for connections)
 
 HS256 JWT **minted by the relay itself** with its own private session
-signing key (`auth.session_signing_key`). auth-service never sees these
-tokens and has no minting authority over the relay — the key is the
+signing key (`auth.session_signing_key`). licensing-service never sees
+these tokens and has no minting authority over the relay — the key is the
 relay's alone, which is exactly what makes local verification sound.
 Claims:
 
@@ -82,32 +87,36 @@ Claims:
 }
 ```
 
-`sub` is the subscription id exactly as auth-service's `verify_token`
-reported it — that is the link the revocation blacklist matches against.
+`sub` is the subscription id exactly as licensing-service's
+`verify_license` reported it — that is the link the revocation blacklist
+matches against.
 
 Validity: **30 days** from issuance, fixed by the relay.
 
 > Design note: the session token is the relay's **own connection
-> credential**, so the relay is its sole issuer. auth-service's job ends at
-> attesting subscription validity (`verify_token`) and publishing
+> credential**, so the relay is its sole issuer. licensing-service's job
+> ends at attesting license validity (`verify_license`) and publishing
 > revocations. Because the signing key never leaves the relay, there is no
-> shared-secret surface at all: a compromised auth-service cannot mint
+> shared-secret surface at all: a compromised licensing-service cannot mint
 > relay sessions, and the relay operator rotating the key invalidates all
 > sessions at once — the only "key distribution" there is.
 
-## 4. First connection: subscription token → session token
+## 4. First connection: license → session token
 
 ```
-client                relay                    auth-service
+client                relay                    licensing-service
   │                     │                          │
   │  POST /session      │                          │
-  │  {token, device_id} │                          │
+  │  {license,          │                          │
+  │   device_id}        │                          │
   │────────────────────▶│  POST /projects/:id/     │
-  │                     │      verify_token        │
-  │                     │  {token, kind:"relay"}   │
+  │                     │      verify_license      │
+  │                     │  Authorization: Bearer   │
+  │                     │    <relay/verify key>    │
+  │                     │  {license, device_id}    │
   │                     │─────────────────────────▶│
-  │                     │  {valid:true,            │
-  │                     │   subscription_id,       │
+  │                     │  200 {valid:true,        │
+  │                     │   kind, subscription_id, │
   │                     │   expires_at}            │
   │                     │◀─────────────────────────│
   │                     │                          │
@@ -126,20 +135,22 @@ Error responses of the relay's `/session` endpoint:
 
 | HTTP | Meaning |
 |---|---|
-| 401 | subscription token invalid/expired/revoked — `reason` in body |
-| 400 | token field missing in the request |
-| 503 | auth-service unreachable — retry later |
+| 401 | license invalid/expired/revoked — `reason` in body |
+| 400 | license missing in the request |
+| 503 | licensing-service unreachable — retry later |
 
 The relay refuses to mint a session for a subscription already on its
 revocation blacklist — a revoked subscription cannot re-enter through
 issuance.
 
 In mock mode `/session` answers a synthetic `mock-session-token` so local
-client development can exercise the flow without any auth-service.
+client development can exercise the flow without any licensing-service.
 
 Renewal: there is no refresh endpoint anywhere — when a session nears
-expiry the client simply re-runs `POST /session` with its subscription
-token, which is idempotent and equivalent.
+expiry the client simply re-runs `POST /session` with its license, which is
+idempotent and equivalent. The license's device limit is enforced by
+licensing-service at this point: the forwarded `device_id` registers the
+device (re-registration of the same device is a no-op).
 
 The client then uses the **session token** for all relay connections.
 
@@ -155,17 +166,17 @@ Relay decision procedure (enforced mode):
 1. No token → **deny** `authentication required…`
 2. Token verifies as a session token against the relay's own signing key:
    - `exp` passed → deny `session token expired; renew it via /session`
-   - `sub` in revocation blacklist → deny `subscription revoked…`
-   - otherwise **admit** — *no auth-service call happens*
-3. Otherwise treated as a subscription token presented directly (off the
-   normal path — the client should have exchanged it at `/session`):
-   - `POST verify_token` → invalid → deny `token is not a valid relay session`
-     (or the auth-service reason, e.g. `subscription revoked`)
+   - `sub` in revocation blacklist → deny `license revoked…`
+   - otherwise **admit** — *no licensing-service call happens*
+3. Otherwise treated as a license presented directly (off the normal path —
+   the client should have exchanged it at `/session`):
+   - `POST verify_license` → invalid → deny `token is not a valid relay
+     session` (or the licensing-service reason, e.g. `revoked`)
    - valid + not expired + not revoked → **admit** (helps recovery; the
      client should still fetch a session token to stop paying this round
      trip on every connect)
-   - auth-service unreachable → deny `authentication service temporarily
-     unavailable` (**fail closed**)
+   - licensing-service unreachable → deny `authentication service
+     temporarily unavailable` (**fail closed**)
 
 Note step 2 is self-contained by construction: any token that verifies
 against the relay's private key was necessarily minted by this relay, so
@@ -182,15 +193,22 @@ every auth.revocation_poll_secs (default 60s):
   → { "revoked_subscription_ids": ["…", "…"], "since": 0, "server_time": 1765500000 }
 ```
 
-- The relay keeps an in-memory revocation set. The watermark is the
-  `server_time` of the last successfully applied response — exactly what the
-  auth-service API prescribes — and it advances even on empty responses.
+- licensing-service answers a **complete revocation snapshot** regardless
+  of `since` (the earlier incremental scheme had a same-second watermark
+  gap); applying it is an idempotent union into the relay's in-memory
+  blacklist, so a delayed or failed poll never loses a revocation.
+- An initial sync runs **before the first admission decision** at startup;
+  without it a freshly restarted relay would admit revoked licenses for a
+  whole poll interval. Its failure is non-fatal (fail-open only in the sense
+  that the relay still serves already-verified session holders while
+  licensing-service is down).
 - Sync failures are logged and retried next interval; the relay never wipes
   or downgrades its list on errors.
 - Revocations are enforced at **connect time**. Sessions already established
   are not torn down mid-connection in the MVP (documented limitation; the
   window is bounded by client reconnect behavior).
-- Restart = empty list = re-fetch from `since=0`. Nothing is persisted.
+- Restart = empty list = re-fetch the complete snapshot. Nothing is
+  persisted.
 
 ## 7. What the relay logs
 
@@ -210,8 +228,8 @@ INFO relay connection denied    peer=1a2b3c4d… reason="session token expired�
 | reason string prefix | meaning | client action |
 |---|---|---|
 | `authentication required` | no token presented | obtain session token first |
-| `session token expired` | 30-day session over | `POST /session` with subscription token |
-| `subscription expired` | subscription lapsed | renew |
-| `subscription revoked` | revoked by operator | renew / contact support |
+| `session token expired` | 30-day session over | `POST /session` with the license |
+| `license expired` | license lapsed | renew |
+| `license revoked` | revoked by operator | renew / contact support |
 | `token is not a valid relay session` | bad/expired token | re-login / re-run `POST /session` |
-| `authentication service temporarily unavailable` | relay can't reach auth-service | retry later |
+| `authentication service temporarily unavailable` | relay can't reach licensing-service | retry later |

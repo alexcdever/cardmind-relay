@@ -18,24 +18,39 @@ key_path = "/etc/letsencrypt/live/relay.example.com/privkey.pem"
 bind_addr = "[::]:7842"
 
 [auth]
-# Project id registered in auth-service.
-project_id = "cardmind"
+# Project id registered in licensing-service (the CardMind project).
+project_id = "26687dec-49ef-4b42-8bc0-c39a8192190c"
 
-# Base URL of auth-service. Runs on the same VPS, loopback-only.
+# Base URL of licensing-service. Runs on the same VPS, loopback-only.
 auth_service_url = "http://127.0.0.1:8930"
 
+# The Bearer key the relay presents to licensing-service's verification
+# endpoints (POST /projects/{id}/verify_license, GET .../revocations).
+# Either the global relay key (licensing-service RELAY_API_KEYS env) or the
+# project's own verify key — both sit in the verification tier. Never reuse
+# a client key: licensing-service rejects wrong-tier keys with 403.
+# Prefer the CARDMIND_AUTH_SERVICE_API_KEY environment variable (systemd
+# EnvironmentFile) over writing it here; the env var takes precedence.
+# A "file:/path" reference reads the key from a file at startup.
+# auth_service_api_key = "file:/etc/cardmind-relay/licensing-api-key"
+
 # The relay's private HS256 key for signing and verifying its own session
-# tokens. Generate a random one; it is NOT shared with auth-service (which
-# never sees session tokens at all). Prefer the CARDMIND_SESSION_SIGNING_KEY
-# environment variable (systemd EnvironmentFile) over writing it here —
+# tokens. Generate a random one; it is NOT shared with licensing-service
+# (which never sees session tokens at all). Prefer the
+# CARDMIND_SESSION_SIGNING_KEY environment variable over writing it here —
 # the env var takes precedence. A "file:/path" reference reads the key
-# from a file at startup.
+# from a file at startup; a "hex:..." value is hex-decoded.
 # session_signing_key = "hex:00112233..."
 
 # Port of the session-token exchange endpoint (POST /session: verifies the
-# subscription token once via auth-service, then mints the session locally).
-# Default 3341.
+# license once via licensing-service, then mints the session locally).
+# Default 3341. Bind it behind the same access controls as the relay — it
+# must be reachable by clients, because exchanging a license for a session
+# token is how first connections are authorized.
 session_endpoint_port = 3341
 
-# Revocation list poll interval (seconds). Default 60.
+# Revocation list poll interval (seconds). Default 60. licensing-service
+# answers a complete revocation snapshot, so a missed or delayed poll never
+# loses a revocation permanently — the next successful sync heals the
+# blacklist.
 revocation_poll_secs = 60

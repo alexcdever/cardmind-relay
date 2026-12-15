@@ -74,19 +74,20 @@ async fn starts_in_mock_auth_mode() {
 
 #[tokio::test]
 async fn enforced_mode_starts_with_stub_service() {
-    // Enforced mode with a (not yet running) auth-service must still start:
+    // Enforced mode with a (not yet running) licensing-service must still start:
     // revocation sync failures are non-fatal by design.
     let section = AuthSection {
         project_id: Some("proj-x".into()),
         session_signing_key: Some("test-key".into()),
         auth_service_url: Some("http://127.0.0.1:1".into()), // nothing listening
+        auth_service_api_key: Some("test-key".into()),
         session_endpoint_port: 0,
         revocation_poll_secs: 60,
     };
     assert!(!section.is_mock());
     let runtime = AuthRuntime::start(&section)
         .await
-        .expect("enforced auth runtime must start even if auth-service is down");
+        .expect("enforced auth runtime must start even if licensing-service is down");
     assert!(Arc::strong_count(&runtime.decider()) >= 1);
 }
 

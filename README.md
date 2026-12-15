@@ -21,8 +21,9 @@ device A ←——→ cardmind-relay ←——→ device B
               (TLS ciphertext only)
 
 official deployment adds:
-  relay —— verify_token / revocations ——→ auth-service (loopback)
-  (session tokens are minted by the relay itself, with its own key)
+  relay —— verify_license / revocations ——→ licensing-service (loopback)
+  (every call authenticated with a verification-tier Bearer key;
+   session tokens are minted by the relay itself, with its own key)
 ```
 
 - `iroh-relay` speaks the stock iroh relay protocol: HTTPS `/relay` WebSocket,
@@ -54,10 +55,11 @@ https://relay.example.com
 ```
 
 With auth enabled (official relay), the client first exchanges its
-subscription token for a 30-day session token at the relay's `POST /session`
-endpoint: the relay verifies the subscription once against auth-service,
+license for a 30-day session token at the relay's `POST /session`
+endpoint: the relay verifies the license once against licensing-service
+(`verify_license`, authenticated with a verification-tier API key),
 then **signs the session token itself** — session tokens are the relay's
-own credentials, never minted or seen by auth-service. The client then
+own credentials, never minted or seen by licensing-service. The client then
 presents the session token as a standard `Authorization: Bearer` header on
 the relay handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 [docs/protocol.md](docs/protocol.md) for the full token flow.
@@ -106,10 +108,11 @@ explicit messages. Unknown fields are rejected.
 
 | key | type | default | meaning |
 |---|---|---|---|
-| `project_id` | string | — | project id in auth-service (enforced mode) |
+| `project_id` | string | — | project id in licensing-service (enforced mode) |
 | `session_signing_key` | string | — | relay's own HS256 session key, UTF-8, `hex:…` or `file:…`; `CARDMIND_SESSION_SIGNING_KEY` env overrides |
-| `auth_service_url` | string | — | empty/absent = mock mode |
-| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (verifies once via auth-service, then mints locally) |
+| `auth_service_url` | string | — | licensing-service base URL; empty/absent = mock mode |
+| `auth_service_api_key` | string | — | verification-tier Bearer key (global relay key or the project's verify key), `file:…` supported; `CARDMIND_AUTH_SERVICE_API_KEY` env overrides. Required in enforced mode |
+| `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (verifies once via licensing-service, then mints locally) |
 | `revocation_poll_secs` | int | 60 | revocation list poll interval |
 
 ## Deployment artifacts

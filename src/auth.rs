@@ -4,14 +4,17 @@
 //!
 //! Session tokens are the relay's *own* connection credentials: this relay
 //! **mints them itself**, signed with its private HS256 session signing key.
-//! auth-service never sees a session token and has no minting authority over
-//! this relay. auth-service provides exactly two services:
+//! licensing-service never sees a session token and has no minting authority
+//! over this relay. licensing-service provides exactly two services (both in
+//! its *verification* tier, callable with the global relay key or the
+//! project's verify key as `Authorization: Bearer <key>`):
 //!
 //! ```text
-//! POST <auth_service_url>/projects/:id/verify_token
-//!   request:  { "token": "<jwt>", "kind": "relay" }
-//!   response: { "valid": bool, "kind": string|null, "expires_at": unix|null,
-//!               "subscription_id": string|null }
+//! POST <auth_service_url>/projects/:id/verify_license
+//!   request:  { "license": "<jwt>", "device_id": "<device>"? }
+//!   response: always 200; { "valid": true, "kind": string,
+//!               "subscription_id": string, "expires_at": unix|null }
+//!             or { "valid": false, "reason": string }
 //!
 //! GET <auth_service_url>/projects/:id/revocations?since=<unix>
 //!   response: { "revoked_subscription_ids": [string],
@@ -19,16 +22,16 @@
 //! ```
 //!
 //! Token flow:
-//! 1. First connection: the client posts its relay subscription token to the
-//!    relay's `POST /session` endpoint. The relay verifies it once against
-//!    auth-service `verify_token`, then **signs a 30-day session token
+//! 1. First connection: the client posts its license to the relay's
+//!    `POST /session` endpoint. The relay verifies it once against
+//!    licensing-service `verify_license`, then **signs a 30-day session token
 //!    locally** with its own key and returns it.
 //! 2. Subsequent connections present the session token, verified locally
 //!    against the relay's own key plus the in-memory revocation blacklist —
-//!    no auth-service call happens at connect time.
-//! 3. The relay polls the revocation list and denies connections whose
-//!    subscription id was revoked. The `server_time` of the last response
-//!    is the `since` watermark for the next poll.
+//!    no licensing-service call happens at connect time.
+//! 3. The relay polls the revocation list (a complete snapshot — union-apply
+//!    is idempotent and immune to watermark-resolution gaps) and denies
+//!    connections whose subscription id was revoked.
 //!
 //! Zero-storage commitment: the session signing key and the revocation
 //! blacklist live in memory only. A restart re-syncs revocations from
@@ -38,6 +41,11 @@
 //! Mock mode (`auth_service_url` empty): any non-empty token is accepted.
 //! No verification calls are made. This mode exists for local development
 //! and third-party testing.
+//!
+//! Terminology: the *license* is what licensing-service issues to buyers
+//! (an HS256 JWT signed with the project's secret). The *session token* is
+//! this relay's own connection credential, minted locally. They are
+//! different objects signed by different keys.
 //!
 //! # E2EE promise — read before modifying this module
 //!
@@ -66,11 +74,11 @@ use crate::config::AuthSection;
 pub const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
 
 /// Claims of relay session tokens. **Minted and verified by this relay
-/// alone** with its private HS256 session signing key; auth-service never
+/// alone** with its private HS256 session signing key; licensing-service never
 /// sees them.
 ///
-/// `sub` = relay subscription id (as reported by auth-service
-/// `verify_token`), `dev` = device id the session was issued to.
+/// `sub` = subscription id (as reported by licensing-service
+/// `verify_license`), `dev` = device id the session was issued to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionClaims {
     pub sub: String,
@@ -122,16 +130,17 @@ fn decode_session_claims(
     Ok(decode::<SessionClaims>(token, &DecodingKey::from_secret(signing_key), &validation)?.claims)
 }
 
-/// Behavior contract of the auth-service client, so tests can substitute a
-/// stub without HTTP.
+/// Behavior contract of the licensing-service client, so tests can
+/// substitute a stub without HTTP.
 pub trait AuthServiceApi: fmt::Debug + Send + Sync + 'static {
-    fn verify_token<'a>(
+    fn verify_license<'a>(
         &'a self,
-        token: &'a str,
+        license: &'a str,
         kind: Option<&'a str>,
+        device_id: Option<&'a str>,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Result<VerifyTokenResponse, AuthClientError>>
+            dyn std::future::Future<Output = Result<VerifyLicenseResponse, AuthClientError>>
                 + Send
                 + 'a,
         >,
@@ -145,8 +154,10 @@ pub trait AuthServiceApi: fmt::Debug + Send + Sync + 'static {
     >;
 }
 
+/// Response of licensing-service `POST /projects/:id/verify_license`.
+/// licensing-service always answers 200; the verdict lives in the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VerifyTokenResponse {
+pub struct VerifyLicenseResponse {
     pub valid: bool,
     #[serde(default)]
     pub kind: Option<String>,
@@ -154,14 +165,17 @@ pub struct VerifyTokenResponse {
     pub expires_at: Option<i64>,
     #[serde(default)]
     pub subscription_id: Option<String>,
-    /// Present when valid=false, e.g. "subscription revoked".
+    /// Present when valid=false, e.g. "revoked".
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// Response of auth-service `GET /projects/:id/revocations?since=<unix>`.
-/// The watermark for the next poll is `server_time`, per the auth-service
-/// API contract.
+/// Backwards-compatible alias for the pre-rename type name.
+pub type VerifyTokenResponse = VerifyLicenseResponse;
+
+/// Response of licensing-service `GET /projects/:id/revocations`. Since
+/// licensing-service answers a complete snapshot, the `server_time`
+/// watermark is bookkeeping only — applying it is an idempotent union.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevocationFeed {
     #[serde(default)]
@@ -180,28 +194,35 @@ pub enum AuthClientError {
 impl fmt::Display for AuthClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AuthClientError::Http(e) => write!(f, "auth-service request failed: {e}"),
+            AuthClientError::Http(e) => write!(f, "licensing-service request failed: {e}"),
             AuthClientError::UnexpectedStatus(code) => {
-                write!(f, "auth-service returned unexpected status {code}")
+                write!(f, "licensing-service returned unexpected status {code}")
             }
-            AuthClientError::Malformed(e) => write!(f, "malformed auth-service response: {e}"),
+            AuthClientError::Malformed(e) => write!(f, "malformed licensing-service response: {e}"),
         }
     }
 }
 
 impl std::error::Error for AuthClientError {}
 
-/// HTTP implementation of the auth-service client contract.
+/// HTTP implementation of the licensing-service client contract.
+///
+/// Every request carries `Authorization: Bearer <api_key>`: licensing-service
+/// requires a verification-tier credential (the global relay key or the
+/// project's verify key). Without it every call answers 401 and the relay
+/// would fail closed on all traffic.
 #[derive(Debug)]
 pub struct HttpAuthService {
     client: reqwest::Client,
     base_url: String,
     project_id: String,
+    /// Never logged.
+    api_key: String,
 }
 
 impl HttpAuthService {
-    pub fn new(base_url: &str, project_id: &str) -> Result<Self, AuthClientError> {
-        // auth-service sits on the same VPS as the relay and is reached over
+    pub fn new(base_url: &str, project_id: &str, api_key: &str) -> Result<Self, AuthClientError> {
+        // licensing-service sits on the same VPS as the relay and is reached over
         // loopback HTTP in the reference deployment. TLS to it — when an
         // operator does choose HTTPS — uses the same explicit provider as the
         // rest of the relay rather than a process-global default.
@@ -221,6 +242,7 @@ impl HttpAuthService {
             client,
             base_url: base_url.trim_end_matches('/').to_string(),
             project_id: project_id.to_string(),
+            api_key: api_key.to_string(),
         })
     }
 
@@ -233,6 +255,7 @@ impl HttpAuthService {
         let resp = self
             .client
             .post(&url)
+            .bearer_auth(&self.api_key)
             .json(body)
             .send()
             .await
@@ -247,20 +270,27 @@ impl HttpAuthService {
 }
 
 impl AuthServiceApi for HttpAuthService {
-    fn verify_token<'a>(
+    fn verify_license<'a>(
         &'a self,
-        token: &'a str,
+        license: &'a str,
         kind: Option<&'a str>,
+        device_id: Option<&'a str>,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Result<VerifyTokenResponse, AuthClientError>>
+            dyn std::future::Future<Output = Result<VerifyLicenseResponse, AuthClientError>>
                 + Send
                 + 'a,
         >,
     > {
         Box::pin(async move {
-            let body = serde_json::json!({ "token": token, "kind": kind });
-            self.post("verify_token", &body).await
+            let mut body = serde_json::json!({ "license": license });
+            if let Some(kind) = kind {
+                body["kind"] = serde_json::json!(kind);
+            }
+            if let Some(device_id) = device_id.filter(|d| !d.trim().is_empty()) {
+                body["device_id"] = serde_json::json!(device_id);
+            }
+            self.post("verify_license", &body).await
         })
     }
 
@@ -278,6 +308,7 @@ impl AuthServiceApi for HttpAuthService {
             let resp = self
                 .client
                 .get(&url)
+                .bearer_auth(&self.api_key)
                 .send()
                 .await
                 .map_err(|e| AuthClientError::Http(e.to_string()))?;
@@ -292,7 +323,7 @@ impl AuthServiceApi for HttpAuthService {
 }
 
 /// In-memory revocation set. Memory-only by design: a restart re-syncs from
-/// auth-service (starting at `since=0`). Nothing is persisted — consistent
+/// licensing-service. Nothing is persisted — consistent
 /// with the zero-storage commitment.
 #[derive(Debug, Default)]
 pub struct RevocationList {
@@ -311,7 +342,7 @@ impl RevocationList {
             .unwrap_or(false)
     }
 
-    /// Apply one auth-service response: add the revoked ids and advance the
+    /// Apply one licensing-service response: add the revoked ids and advance the
     /// watermark to the response's `server_time`. The watermark also advances
     /// on an empty response — that is what keeps polling incremental.
     pub fn apply(&self, feed: &RevocationFeed) {
@@ -356,7 +387,7 @@ pub struct AccessDecider {
 pub enum Verdict {
     /// Session token verified locally.
     SessionOk,
-    /// Subscription token verified against auth-service (direct presentation;
+    /// License verified against licensing-service (direct presentation;
     /// the normal path is exchanging it for a session token first).
     SubscriptionOk,
     /// Mock mode: token present, accepted without verification.
@@ -415,7 +446,7 @@ impl AccessDecider {
         };
 
         // 1. Session tokens — the normal path — are verified locally against
-        //    the relay's own signing key and never hit auth-service.
+        //    the relay's own signing key and never hit licensing-service.
         if let Some(key) = &self.signing_key {
             if let Ok(claims) = decode_session_claims(token, key) {
                 if claims.exp <= unix_now() {
@@ -430,41 +461,40 @@ impl AccessDecider {
             }
         }
 
-        // 2. Not a decodable session token. A client presenting its
-        //    subscription token directly is off the normal path (it should
-        //    exchange it via POST /session first), but admitting it after a
-        //    verify_token round trip is harmless and helps recovery.
-        match service.verify_token(token, Some("relay")).await {
+        // 2. Not a decodable session token. A client presenting its license
+        //    directly is off the normal path (it should exchange it via
+        //    POST /session first), but admitting it after a verify_license
+        //    round trip is harmless and helps recovery. No device_id is
+        //    passed here: device registration is licensing-service's concern
+        //    at activation time, and the relay has no device identity at
+        //    connect time.
+        match service.verify_license(token, None, None).await {
             Ok(resp) if resp.valid => {
                 if let Some(exp) = resp.expires_at {
                     if exp <= unix_now() {
-                        return Verdict::Denied(
-                            "subscription expired; renew your subscription".into(),
-                        );
+                        return Verdict::Denied("license expired; renew your license".into());
                     }
                 }
                 if let Some(sub) = &resp.subscription_id {
                     if self.revocations.is_revoked(sub) {
-                        return Verdict::Denied(
-                            "subscription revoked; renew your subscription".into(),
-                        );
+                        return Verdict::Denied("license revoked; renew your license".into());
                     }
                 }
                 Verdict::SubscriptionOk
             }
             Ok(resp) => {
-                // auth-service may give a reason ("subscription revoked");
-                // pass it through when present, generic message otherwise.
+                // licensing-service may give a reason ("revoked"); pass it
+                // through when present, generic message otherwise.
                 match resp.reason.as_deref() {
-                    Some("subscription revoked") => {
-                        Verdict::Denied("subscription revoked; renew your subscription".into())
+                    Some("revoked") => {
+                        Verdict::Denied("license revoked; renew your license".into())
                     }
                     _ => Verdict::Denied("token is not a valid relay session".into()),
                 }
             }
             Err(err) => {
                 // Fail closed, but tell the client it is not their fault.
-                tracing::warn!(error = %err, "auth-service unreachable while verifying token");
+                tracing::warn!(error = %err, "licensing-service unreachable while verifying license");
                 Verdict::Denied(
                     "authentication service temporarily unavailable; retry later".into(),
                 )
@@ -483,7 +513,7 @@ pub struct AuthRuntime {
     cancel: CancellationToken,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     session_endpoint_port: u16,
-    /// Test/operations hook: direct access to the auth-service client.
+    /// Test/operations hook: direct access to the licensing-service client.
     /// Populated only in enforced mode.
     service: Option<Arc<dyn AuthServiceApi>>,
 }
@@ -514,10 +544,26 @@ impl AuthRuntime {
             let signing_key = section
                 .resolved_session_signing_key()
                 .expect("validated: session signing key present");
+            let api_key = section
+                .resolved_auth_service_api_key()
+                .expect("validated: licensing-service api key present");
             let service: Arc<dyn AuthServiceApi> = Arc::new(
-                HttpAuthService::new(section.auth_service_url.as_deref().unwrap(), &project_id)
-                    .map_err(|e| anyhow::anyhow!("failed to build auth-service client: {e}"))?,
+                HttpAuthService::new(
+                    section.auth_service_url.as_deref().unwrap(),
+                    &project_id,
+                    &api_key,
+                )
+                .map_err(|e| anyhow::anyhow!("failed to build licensing-service client: {e}"))?,
             );
+
+            // Initial revocation sync before any admission decision: without
+            // it a freshly restarted relay admits revoked licenses for a full
+            // poll interval. Failure is non-fatal (logged) — the background
+            // loop retries, and a licensing-service outage must not prevent
+            // the relay from serving verified session holders.
+            if let Err(err) = sync_revocations_once(&*service, &revocations).await {
+                tracing::warn!(error = %err, "initial revocation sync failed; will retry in background");
+            }
             let decider = Arc::new(AccessDecider::new_enforced(
                 service.clone(),
                 signing_key,
@@ -591,7 +637,7 @@ impl AuthRuntime {
     /// Spawn the session-token endpoint (`POST /session`).
     ///
     /// In enforced mode this endpoint verifies the presented subscription
-    /// token once against auth-service `verify_token` and then **mints the
+    /// license once against licensing-service `verify_license` and then **mints the
     /// session token locally** with the relay's own signing key — the relay
     /// is the sole issuer of its session credentials. In mock mode it
     /// answers a synthetic unsigned token for local development.
@@ -648,7 +694,11 @@ async fn sync_revocations_once(
 
 #[derive(Debug, Deserialize)]
 struct SessionRequest {
-    /// The relay subscription token to exchange.
+    /// The license to exchange for a relay session token.
+    #[serde(default)]
+    license: String,
+    /// Legacy spelling kept for one release cycle: earlier drafts called
+    /// the license a "subscription token". New clients must use `license`.
     #[serde(default)]
     token: String,
     #[serde(default)]
@@ -661,12 +711,17 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
         axum::Json(body): axum::Json<SessionRequest>,
     ) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
         use axum::http::StatusCode;
-        if body.token.trim().is_empty() {
+        let license = if !body.license.trim().is_empty() {
+            body.license.trim().to_string()
+        } else {
+            body.token.trim().to_string()
+        };
+        if license.is_empty() {
             return (
                 StatusCode::BAD_REQUEST,
                 axum::Json(serde_json::json!({
                     "valid": false,
-                    "reason": "missing relay subscription token",
+                    "reason": "missing license",
                 })),
             );
         }
@@ -686,12 +741,19 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
             );
         };
 
-        // The relay verifies the subscription token exactly once, here at
-        // issuance time. Everything after this point is local.
-        let verification = match service.verify_token(&body.token, Some("relay")).await {
+        // The relay verifies the license exactly once, here at issuance
+        // time. Everything after this point is local. The device_id is
+        // forwarded when present: licensing-service registers the device
+        // and enforces the license's device limit server-side. `kind` is
+        // left unconstrained — which license kinds unlock relay access is
+        // licensing-service's business, not this relay's.
+        let verification = match service
+            .verify_license(&license, None, Some(&device_id))
+            .await
+        {
             Ok(v) => v,
             Err(err) => {
-                tracing::warn!(error = %err, "auth-service verify_token call failed");
+                tracing::warn!(error = %err, "licensing-service verify_license call failed");
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
                     axum::Json(serde_json::json!({
@@ -706,7 +768,7 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
             let reason = verification
                 .reason
                 .as_deref()
-                .unwrap_or("token is not a valid relay subscription token");
+                .unwrap_or("license is not valid");
             return (
                 StatusCode::UNAUTHORIZED,
                 axum::Json(serde_json::json!({
@@ -718,8 +780,10 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
 
         let Some(subscription_id) = verification.subscription_id.clone() else {
             // A valid verdict without a subscription id cannot be turned
-            // into a session — treat it as a malformed auth-service answer.
-            tracing::warn!("auth-service verify_token: valid verdict without subscription_id");
+            // into a session — treat it as a malformed licensing-service answer.
+            tracing::warn!(
+                "licensing-service verify_license: valid verdict without subscription_id"
+            );
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 axum::Json(serde_json::json!({
@@ -746,7 +810,7 @@ fn session_router(runtime: Arc<AuthRuntime>) -> axum::Router {
                 StatusCode::UNAUTHORIZED,
                 axum::Json(serde_json::json!({
                     "valid": false,
-                    "reason": "subscription revoked; renew your subscription",
+                    "reason": "license revoked; renew your license",
                 })),
             ),
         }
@@ -894,10 +958,11 @@ mod tests {
     }
 
     impl AuthServiceApi for StubService {
-        fn verify_token<'a>(
+        fn verify_license<'a>(
             &'a self,
-            _token: &'a str,
+            _license: &'a str,
             _kind: Option<&'a str>,
+            _device_id: Option<&'a str>,
         ) -> std::pin::Pin<
             Box<
                 dyn std::future::Future<Output = Result<VerifyTokenResponse, AuthClientError>>
@@ -957,7 +1022,7 @@ mod tests {
         assert_eq!(
             *service.verify_calls.lock().unwrap(),
             0,
-            "session tokens must not hit auth-service"
+            "session tokens must not hit licensing-service"
         );
     }
 
@@ -1143,11 +1208,11 @@ mod tests {
 
     #[test]
     fn revocation_feed_parses_auth_service_shape() {
-        // The exact JSON shape of auth-service docs/api.md.
+        // The exact JSON shape of licensing-service docs/api.md.
         let feed: RevocationFeed = serde_json::from_str(
             r#"{ "revoked_subscription_ids": ["s1", "s2"], "since": 0, "server_time": 1765500000 }"#,
         )
-        .expect("auth-service revocation response must parse");
+        .expect("licensing-service revocation response must parse");
         assert_eq!(feed.revoked_subscription_ids.len(), 2);
         assert_eq!(feed.server_time, 1765500000);
     }

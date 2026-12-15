@@ -110,13 +110,13 @@ pub struct QuicSection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthSection {
-    /// Project id in auth-service. Required in enforced mode.
+    /// Project id in licensing-service. Required in enforced mode.
     #[serde(default)]
     pub project_id: Option<String>,
 
     /// The relay's private HS256 key for signing and verifying its own
     /// session tokens. This key is the relay's alone — it is never shared
-    /// with auth-service, which has no minting authority over this relay.
+    /// with licensing-service, which has no minting authority over this relay.
     /// Given either as a UTF-8 string, as hex (with the `hex:` prefix), or
     /// as a file reference (`file:/path/to/key`, read once at startup).
     /// Required in enforced mode. Consider supplying it via
@@ -125,19 +125,29 @@ pub struct AuthSection {
     #[serde(default)]
     pub session_signing_key: Option<String>,
 
-    /// Base URL of auth-service, e.g. "http://127.0.0.1:8930". Empty or
-    /// omitted means **mock mode**: any non-empty token is accepted, no
+    /// Base URL of licensing-service, e.g. "http://127.0.0.1:8930". Empty
+    /// or omitted means **mock mode**: any non-empty token is accepted, no
     /// verification calls are made. Mock mode exists for local development
     /// and integration tests — do not use it in a public deployment.
     #[serde(default)]
     pub auth_service_url: Option<String>,
+
+    /// Bearer key the relay presents to licensing-service verification
+    /// endpoints (`verify_license`, `revocations`). Either the global relay
+    /// key (licensing-service `RELAY_API_KEYS`) or the project's own verify
+    /// key — both sit in licensing-service's verification tier. Required in
+    /// enforced mode. Prefer the `CARDMIND_AUTH_SERVICE_API_KEY` environment
+    /// variable; it takes precedence over this field. A `file:/path`
+    /// reference reads the key from a file at startup.
+    #[serde(default)]
+    pub auth_service_api_key: Option<String>,
 
     /// Port of the local HTTP endpoint that exchanges a verified subscription
     /// token for a relay session token. Default 3341.
     #[serde(default = "default_session_endpoint_port")]
     pub session_endpoint_port: u16,
 
-    /// Poll interval for the auth-service revocation list, in seconds.
+    /// Poll interval for the licensing-service revocation list, in seconds.
     /// Default 60.
     #[serde(default = "default_revocation_poll_secs")]
     pub revocation_poll_secs: u64,
@@ -160,7 +170,7 @@ fn default_revocation_poll_secs() -> u64 {
 }
 
 impl AuthSection {
-    /// True when no real auth-service is configured: tokens are accepted
+    /// True when no real licensing-service is configured: tokens are accepted
     /// without verification (local development / tests only).
     pub fn is_mock(&self) -> bool {
         self.auth_service_url
@@ -168,6 +178,29 @@ impl AuthSection {
             .map(str::trim)
             .unwrap_or("")
             .is_empty()
+    }
+
+    /// Resolve the licensing-service API key, preferring the environment
+    /// variable. A `file:/path` reference reads the key from a file at
+    /// startup (trailing whitespace trimmed); everything else is used as-is.
+    pub fn resolved_auth_service_api_key(&self) -> Option<String> {
+        let raw = std::env::var("CARDMIND_AUTH_SERVICE_API_KEY")
+            .ok()
+            .or_else(|| self.auth_service_api_key.clone())?;
+        if let Some(path) = raw.strip_prefix("file:") {
+            let contents = std::fs::read_to_string(path).ok()?;
+            let contents = contents.trim_end();
+            return if contents.is_empty() {
+                None
+            } else {
+                Some(contents.to_string())
+            };
+        }
+        if raw.trim().is_empty() {
+            None
+        } else {
+            Some(raw)
+        }
     }
 
     /// Resolve the session signing key, preferring the environment variable.
@@ -279,6 +312,19 @@ impl Config {
                     problems.push(
                         "auth.session_signing_key is configured but cannot be resolved \
                          (unreadable file: path, invalid hex: encoding, or empty key file)",
+                    );
+                }
+                if auth.auth_service_api_key.is_none()
+                    && std::env::var("CARDMIND_AUTH_SERVICE_API_KEY").is_err()
+                {
+                    problems.push(
+                        "auth is enforced but neither auth.auth_service_api_key nor the \
+                         CARDMIND_AUTH_SERVICE_API_KEY environment variable is set",
+                    );
+                } else if auth.resolved_auth_service_api_key().is_none() {
+                    problems.push(
+                        "auth.auth_service_api_key is configured but cannot be resolved \
+                         (unreadable file: path or empty key file)",
                     );
                 }
                 if auth.revocation_poll_secs == 0 {
@@ -481,6 +527,7 @@ mod tests {
             project_id = "proj-1"
             session_signing_key = "test-key"
             auth_service_url = "http://127.0.0.1:8930"
+            auth_service_api_key = "test-verify-key"
             "#,
         )
         .expect("complete enforced auth config must validate");
@@ -495,6 +542,7 @@ mod tests {
             project_id: None,
             session_signing_key: Some("hex:616263".to_string()),
             auth_service_url: None,
+            auth_service_api_key: None,
             session_endpoint_port: 3341,
             revocation_poll_secs: 60,
         };
@@ -515,6 +563,7 @@ mod tests {
             project_id: None,
             session_signing_key: Some(format!("file:{}", key_path.display())),
             auth_service_url: None,
+            auth_service_api_key: None,
             session_endpoint_port: 3341,
             revocation_poll_secs: 60,
         };
@@ -526,5 +575,40 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_enforced_auth_without_api_key() {
+        if std::env::var("CARDMIND_AUTH_SERVICE_API_KEY").is_ok() {
+            return;
+        }
+        let err = Config::from_toml_str(
+            r#"
+            [auth]
+            auth_service_url = "http://127.0.0.1:8930"
+            project_id = "proj-1"
+            session_signing_key = "test-key"
+            "#,
+        )
+        .expect_err("enforced auth without an api key must fail");
+        assert!(err.to_string().contains("auth_service_api_key"));
+    }
+
+    #[test]
+    fn accepts_enforced_auth_with_api_key() {
+        let cfg = Config::from_toml_str(
+            r#"
+            [auth]
+            auth_service_url = "http://127.0.0.1:8930"
+            project_id = "proj-1"
+            session_signing_key = "test-key"
+            auth_service_api_key = "test-verify-key"
+            "#,
+        )
+        .expect("enforced auth with api key must validate");
+        assert_eq!(
+            cfg.auth.unwrap().resolved_auth_service_api_key().as_deref(),
+            Some("test-verify-key")
+        );
     }
 }
