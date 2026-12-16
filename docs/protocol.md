@@ -33,7 +33,7 @@ protocol](https://github.com/n0-computer/iroh) (v1.4.x line), unchanged:
 | `HTTPS /relay` | WebSocket upgrade, main relay channel |
 | `HTTP(S) /ping` | latency probe (net_report) |
 | `HTTP /generate_204` | captive portal probe |
-| `UDP :7842` | QUIC address discovery (QAD) |
+| `UDP <quic.bind_addr>` (optional; commonly `:7842`) | QUIC address discovery (QAD) |
 
 CardMind clients point at the relay with a relay URL, e.g.
 `https://relay.example.com` (see README § client integration).
@@ -145,6 +145,12 @@ issuance.
 
 In mock mode `/session` answers a synthetic `mock-session-token` so local
 client development can exercise the flow without any licensing-service.
+
+The endpoint listens on `0.0.0.0:<session_endpoint_port>` (default port
+3341), including in enforced mode; it is not restricted to loopback. It serves
+plain HTTP, so deployments must restrict network access or terminate TLS in
+front of it. A license and its returned session token must not traverse an
+untrusted network in cleartext.
 
 Renewal: there is no refresh endpoint anywhere — when a session nears
 expiry the client simply re-runs `POST /session` with its license, which is

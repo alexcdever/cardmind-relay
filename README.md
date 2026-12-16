@@ -69,7 +69,7 @@ the relay handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 | mode | config | use case |
 |---|---|---|
 | anonymous | no `[auth]` section | self-hosted / third-party free relay (default) |
-| enforced | `[auth]` + `auth_service_url` | official CardMind relay (subscription) |
+| enforced | `[auth]` + `auth_service_url` | official CardMind relay (license verification) |
 | mock | `[auth]` without `auth_service_url` | local development only — never expose publicly |
 
 ## Configuration reference
@@ -84,7 +84,7 @@ explicit messages. Unknown fields are rejected.
 | `http_bind_addr` | socket addr | `[::]:80` | plain HTTP listener (captive portal probe; everything when TLS is off) |
 | `log_level` | string | `info` | tracing env-filter |
 | `metrics_bind_addr` | socket addr | — | optional iroh aggregate metrics endpoint |
-| `rate_limit_bytes_per_second` | int | — | optional per-client receive rate limit |
+| `rate_limit_bytes_per_second` | positive integer | — | optional per-client receive rate limit; zero is rejected |
 
 ### `[tls]` — omit entirely for plaintext local testing only
 
