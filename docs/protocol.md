@@ -131,26 +131,39 @@ client                relay                    licensing-service
   │◀────────────────────│                          │
 ```
 
+The request body is JSON. `license` is the field clients send; the legacy
+spelling `token` is still accepted for one release cycle and is used when
+`license` is absent or blank. `device_id` is optional — when it is missing or
+blank the relay forwards no `device_id` to licensing-service.
+
 Error responses of the relay's `/session` endpoint:
 
-| HTTP | Meaning |
-|---|---|
-| 401 | license invalid/expired/revoked — `reason` in body |
-| 400 | license missing in the request |
-| 503 | licensing-service unreachable — retry later |
+| HTTP | body `reason` | Meaning |
+|---|---|---|
+| 400 | `missing license` | no `license` (or legacy `token`) in the request; licensing-service is not called |
+| 401 | licensing-service's `reason` verbatim (`license is not valid` when it gives none), or `license revoked; renew your license` | license invalid, or the subscription is already on the relay's revocation blacklist |
+| 503 | `authentication service temporarily unavailable; retry later` | licensing-service unreachable, answered a non-2xx status, returned an unparseable body, or answered `valid: true` without `subscription_id` |
 
 The relay refuses to mint a session for a subscription already on its
 revocation blacklist — a revoked subscription cannot re-enter through
 issuance.
 
-In mock mode `/session` answers a synthetic `mock-session-token` so local
-client development can exercise the flow without any licensing-service.
+In mock mode `/session` still requires a non-empty `license` (400 otherwise)
+and answers `{"valid": true, "session_token": "mock-session-token",
+"subscription_id": "mock-subscription", "expires_at": <now + 30 days>}` so
+local client development can exercise the flow without any licensing-service.
 
 The endpoint listens on `0.0.0.0:<session_endpoint_port>` (default port
 3341), including in enforced mode; it is not restricted to loopback. It serves
 plain HTTP, so deployments must restrict network access or terminate TLS in
 front of it. A license and its returned session token must not traverse an
 untrusted network in cleartext.
+
+Every licensing-service call carries `Authorization: Bearer
+<auth_service_api_key>` and uses a 10-second HTTP timeout. An HTTPS
+`auth_service_url` is verified against the webpki public root store — there is
+no option for a private CA, so an HTTPS licensing-service needs a publicly
+trusted certificate.
 
 Renewal: there is no refresh endpoint anywhere — when a session nears
 expiry the client simply re-runs `POST /session` with its license, which is
@@ -175,9 +188,13 @@ Relay decision procedure (enforced mode):
    - `sub` in revocation blacklist → deny `subscription revoked…`
    - otherwise **admit** — *no licensing-service call happens*
 3. Otherwise treated as a license presented directly (off the normal path —
-   the client should have exchanged it at `/session`):
+   the client should have exchanged it at `/session`); no `device_id` is
+   forwarded on this path, because the relay has no device identity at
+   connect time:
    - `POST verify_license` → invalid → deny `token is not a valid relay
-     session` (or the licensing-service reason, e.g. `revoked`)
+     session`, or `license revoked; renew your license` when
+     licensing-service's reason is `revoked` (other reasons are not passed
+     through at connect time)
    - valid + not expired + not revoked → **admit** (helps recovery; the
      client should still fetch a session token to stop paying this round
      trip on every connect)
@@ -214,7 +231,9 @@ every auth.revocation_poll_secs (default 60s):
   are not torn down mid-connection in the MVP (documented limitation; the
   window is bounded by client reconnect behavior).
 - Restart = empty list = re-fetch the complete snapshot. Nothing is
-  persisted.
+  persisted. Session tokens are stateless and stay valid across relay
+  restarts as long as `session_signing_key` is unchanged; a restart only
+  empties the blacklist.
 
 ## 7. What the relay logs
 
@@ -225,6 +244,8 @@ INFO relay connection denied    peer=1a2b3c4d… reason="session token expired�
 ```
 
 - endpoint ids redacted to 8 characters
+- `mode` is `session` (session token verified locally), `subscription`
+  (license verified through licensing-service at connect time) or `mock`
 - tokens **never** appear in logs at any level
 - byte counts exist only as aggregate metrics (iroh relay protocol counters),
   not per connection — the relay deliberately keeps no per-user traffic log

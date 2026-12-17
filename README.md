@@ -82,7 +82,7 @@ explicit messages. Unknown fields are rejected.
 | key | type | default | meaning |
 |---|---|---|---|
 | `http_bind_addr` | socket addr | `[::]:80` | plain HTTP listener (captive portal probe; everything when TLS is off) |
-| `log_level` | string | `info` | tracing env-filter |
+| `log_level` | string | `info` | tracing env-filter; overridden by a valid `RUST_LOG` environment variable |
 | `metrics_bind_addr` | socket addr | — | optional iroh aggregate metrics endpoint |
 | `rate_limit_bytes_per_second` | positive integer | — | optional per-client receive rate limit; zero is rejected |
 
@@ -97,6 +97,10 @@ explicit messages. Unknown fields are rejected.
 | `contact` | list | `[]` | ACME contacts, e.g. `mailto:admin@example.com` |
 | `acme_cache_dir` | path | — | required in letsencrypt mode (avoids re-issue on restart) |
 | `acme_staging` | bool | `false` | use the Let's Encrypt staging directory |
+
+Cross-field rules are fatal: `manual` requires `cert_path` + `key_path` and
+rejects `hostnames`; `letsencrypt` requires `hostnames` + `acme_cache_dir` and
+rejects `cert_path`/`key_path`.
 
 ### `[quic]`
 
@@ -114,6 +118,11 @@ explicit messages. Unknown fields are rejected.
 | `auth_service_api_key` | string | — | verification-tier Bearer key (global relay key or the project's verify key), `file:…` supported; `CARDMIND_AUTH_SERVICE_API_KEY` env overrides. Required in enforced mode |
 | `session_endpoint_port` | int | 3341 | `POST /session` exchange endpoint port (verifies once via licensing-service, then mints locally) |
 | `revocation_poll_secs` | int | 60 | revocation list poll interval |
+
+In enforced mode `project_id`, `session_signing_key` and
+`auth_service_api_key` are mandatory; in mock mode every `[auth]` field is
+optional and nothing is verified. `POST /session` is started on
+`session_endpoint_port` whenever `[auth]` is present — mock mode included.
 
 ## Deployment artifacts
 

@@ -19,6 +19,9 @@ cargo install --git https://github.com/alexcdever/cardmind-relay cardmind-relay
 # or copy a release binary to /usr/local/bin/cardmind-relay
 ```
 
+Building from source needs Rust 1.91 or newer (`rust-version = "1.91"` in
+`Cargo.toml`).
+
 ### Option B: Docker
 
 ```bash
@@ -101,6 +104,9 @@ Validate before starting — the relay refuses to boot on any inconsistency:
 ```bash
 cardmind-relay --config /etc/cardmind-relay/relay.toml --check
 ```
+
+It prints `configuration OK: <path>` and exits 0. On any problem it lists
+every problem found and exits with code 2, without starting the server.
 
 ## 6. Run
 
