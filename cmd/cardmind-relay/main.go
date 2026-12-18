@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/alexcdever/cardmind-relay/internal/config"
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 )
 
@@ -53,10 +52,6 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-type minimalConfig struct {
-	KeyFile string `json:"key_file"`
-}
-
 func runServe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -68,7 +63,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: cardmind-relay serve -config <absolute-path>")
 		return 2
 	}
-	cfg, err := loadMinimalConfig(*configPath)
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return 1
@@ -84,19 +79,4 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	defer signal.Stop(sigCh)
 	<-sigCh
 	return 0
-}
-
-func loadMinimalConfig(configPath string) (minimalConfig, error) {
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return minimalConfig{}, fmt.Errorf("read config: %w", err)
-	}
-	var cfg minimalConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return minimalConfig{}, errors.New("invalid config JSON")
-	}
-	if cfg.KeyFile == "" {
-		return minimalConfig{}, errors.New("missing key_file")
-	}
-	return cfg, nil
 }

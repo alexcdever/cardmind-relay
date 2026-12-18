@@ -17,7 +17,7 @@ import (
 func writeTestConfig(t *testing.T, dir, keyPath string) string {
 	t.Helper()
 	cfgPath := filepath.Join(dir, "relay.json")
-	body := `{"key_file":"` + keyPath + `"}`
+	body := `{"listen":"/ip4/127.0.0.1/tcp/44201/ws","announce":"/dns/relay.p04.example/tcp/443/tls/ws","key_file":"` + keyPath + `","management_listen":"127.0.0.1:44202","allowed_peers":["` + validPeerString(t) + `"]}`
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
