@@ -17,31 +17,37 @@ func NewTracer(m *metrics.Metrics) *Tracer {
 }
 
 func (t *Tracer) RelayStatus(enabled bool) {
-	_ = enabled
+	t.registry.RelayStatus(enabled)
 }
 
-func (t *Tracer) ConnectionOpened() {}
+func (t *Tracer) ConnectionOpened() {
+	t.registry.ConnectionOpened()
+}
 
-func (t *Tracer) ConnectionClosed(d time.Duration) {
-	_ = d
+func (t *Tracer) ConnectionClosed(_ time.Duration) {
+	t.registry.ConnectionClosed()
 }
 
 func (t *Tracer) ConnectionRequestHandled(status pbv2.Status) {
-	_ = status
+	if status != pbv2.Status_OK {
+		t.registry.ConnectionRejected()
+	}
 }
 
 func (t *Tracer) ReservationAllowed(isRenewal bool) {
-	_ = isRenewal
+	t.registry.ReservationAllowed(isRenewal)
 }
 
 func (t *Tracer) ReservationClosed(cnt int) {
-	_ = cnt
+	t.registry.ReservationClosed(cnt)
 }
 
 func (t *Tracer) ReservationRequestHandled(status pbv2.Status) {
-	_ = status
+	if status != pbv2.Status_OK {
+		t.registry.ReservationRejected()
+	}
 }
 
 func (t *Tracer) BytesTransferred(cnt int) {
-	_ = cnt
+	t.registry.BytesTransferred(cnt)
 }

@@ -25,6 +25,7 @@ func newWSTestHost(t *testing.T) host.Host {
 	h, err := libp2p.New(
 		libp2p.Identity(priv),
 		libp2p.NoListenAddrs,
+		libp2p.EnableRelay(),
 		libp2p.Transport(ws.New),
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Ping(false),

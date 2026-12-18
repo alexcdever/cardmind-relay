@@ -11,6 +11,7 @@ import (
 
 // Metrics holds relay counters exposed on the loopback management endpoint.
 type Metrics struct {
+	relayActive          atomic.Int64
 	reservations         atomic.Int64
 	reservationsRejected atomic.Int64
 	activeReservations   atomic.Int64
@@ -23,6 +24,14 @@ type Metrics struct {
 // New returns a zeroed metrics registry.
 func New() *Metrics {
 	return &Metrics{}
+}
+
+func (m *Metrics) RelayStatus(enabled bool) {
+	if enabled {
+		m.relayActive.Store(1)
+	} else {
+		m.relayActive.Store(0)
+	}
 }
 
 func (m *Metrics) ReservationAllowed(renewal bool) {
@@ -60,6 +69,7 @@ func (m *Metrics) BytesTransferred(count int) {
 // Render returns the counter lines in a stable text format.
 func (m *Metrics) Render(limits config.Limits) string {
 	var out strings.Builder
+	fmt.Fprintf(&out, "cardmind_relay_active %d\n", m.relayActive.Load())
 	fmt.Fprintf(&out, "cardmind_relay_reservations_total %d\n", m.reservations.Load())
 	fmt.Fprintf(&out, "cardmind_relay_reservations_rejected_total %d\n", m.reservationsRejected.Load())
 	fmt.Fprintf(&out, "cardmind_relay_reservations_active %d\n", m.activeReservations.Load())

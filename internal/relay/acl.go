@@ -11,19 +11,22 @@ type ACL struct {
 }
 
 func NewACL(peers []peer.ID) *ACL {
-	_ = peers
-	return &ACL{}
+	allowed := make(map[peer.ID]struct{}, len(peers))
+	for _, p := range peers {
+		allowed[p] = struct{}{}
+	}
+	return &ACL{allowed: allowed}
 }
 
-func (a *ACL) AllowReserve(p peer.ID, addr ma.Multiaddr) bool {
-	_ = p
-	_ = addr
-	return false
+func (a *ACL) AllowReserve(p peer.ID, _ ma.Multiaddr) bool {
+	return a.isAllowed(p)
 }
 
-func (a *ACL) AllowConnect(src peer.ID, srcAddr ma.Multiaddr, dest peer.ID) bool {
-	_ = src
-	_ = srcAddr
-	_ = dest
-	return false
+func (a *ACL) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
+	return a.isAllowed(src) && a.isAllowed(dest)
+}
+
+func (a *ACL) isAllowed(p peer.ID) bool {
+	_, ok := a.allowed[p]
+	return ok
 }

@@ -92,6 +92,9 @@ func TestServiceStartHealthMetricsAndClose(t *testing.T) {
 	if svc.Metrics() == nil {
 		t.Fatal("Metrics returned nil")
 	}
+	if got := svc.Metrics().Render(cfg.Limits); !strings.Contains(got, "cardmind_relay_active 1") {
+		t.Fatalf("relay active metric missing after Start: %q", got)
+	}
 	code, body, header := httpGet(t, fmt.Sprintf("http://127.0.0.1:%d/healthz", mgmtPort))
 	if code != http.StatusOK || !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
 		t.Fatalf("healthz = %d %q", code, body)
@@ -120,6 +123,12 @@ func TestServiceStartHealthMetricsAndClose(t *testing.T) {
 	}
 	if err := svc.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+	if got := svc.Metrics().Render(cfg.Limits); !strings.Contains(got, "cardmind_relay_active 0") {
+		t.Fatalf("relay active metric missing after Close: %q", got)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
 	}
 	for _, port := range []int{wsPort, mgmtPort} {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))

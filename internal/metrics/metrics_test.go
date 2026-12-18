@@ -43,6 +43,7 @@ func TestMetricsRenderAndUpdates(t *testing.T) {
 	}
 	values := parseLines(t, m.Render(limits))
 	wantInitial := map[string]int64{
+		"cardmind_relay_active":                               0,
 		"cardmind_relay_reservations_total":                   0,
 		"cardmind_relay_reservations_rejected_total":          0,
 		"cardmind_relay_reservations_active":                  0,
@@ -68,6 +69,16 @@ func TestMetricsRenderAndUpdates(t *testing.T) {
 		}
 	}
 
+	m.RelayStatus(true)
+	values = parseLines(t, m.Render(limits))
+	if values["cardmind_relay_active"] != 1 {
+		t.Fatalf("active after enable = %d, want 1", values["cardmind_relay_active"])
+	}
+	m.RelayStatus(false)
+	values = parseLines(t, m.Render(limits))
+	if values["cardmind_relay_active"] != 0 {
+		t.Fatalf("active after disable = %d, want 0", values["cardmind_relay_active"])
+	}
 	m.ReservationAllowed(false)
 	values = parseLines(t, m.Render(limits))
 	if values["cardmind_relay_reservations_active"] != 1 || values["cardmind_relay_reservations_total"] != 1 {

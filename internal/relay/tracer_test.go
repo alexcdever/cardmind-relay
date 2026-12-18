@@ -32,6 +32,9 @@ func TestTracerUpdatesMetrics(t *testing.T) {
 	m := metrics.New()
 	tr := NewTracer(m)
 	tr.RelayStatus(true)
+	if got := readMetrics(t, m)["cardmind_relay_active"]; got != 1 {
+		t.Fatalf("active after RelayStatus(true) = %d, want 1", got)
+	}
 	tr.RelayStatus(false)
 	tr.ReservationAllowed(false)
 	tr.ReservationAllowed(true)

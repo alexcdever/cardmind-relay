@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -13,8 +14,10 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/metrics"
 	libp2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
+	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 const (
@@ -28,6 +31,7 @@ type Service struct {
 	id           identity.Identity
 	metrics      *metrics.Metrics
 	host         host.Host
+	relay        *relayv2.Relay
 	httpServer   *http.Server
 	httpListener net.Listener
 }
@@ -41,6 +45,7 @@ func (s *Service) Start() error {
 	h, err := libp2p.New(
 		libp2p.Identity(s.id.Key),
 		libp2p.ListenAddrs(s.cfg.Listen),
+		libp2p.AddrsFactory(s.advertisedAddrs),
 		libp2p.Transport(ws.New),
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.DisableRelay(),
@@ -51,10 +56,19 @@ func (s *Service) Start() error {
 		return fmt.Errorf("start libp2p host: %w", err)
 	}
 	s.host = h
-	ln, err := net.Listen("tcp", s.cfg.ManagementAddr)
+	r, err := relayv2.New(h, s.relayOptions()...)
 	if err != nil {
 		_ = s.host.Close()
 		s.host = nil
+		return fmt.Errorf("start relay service: %w", err)
+	}
+	s.relay = r
+	ln, err := net.Listen("tcp", s.cfg.ManagementAddr)
+	if err != nil {
+		_ = s.relay.Close()
+		_ = s.host.Close()
+		s.host = nil
+		s.relay = nil
 		return fmt.Errorf("listen management: %w", err)
 	}
 	s.httpListener = ln
@@ -74,6 +88,10 @@ func (s *Service) Close() error {
 		_ = s.httpServer.Close()
 		s.httpServer = nil
 	}
+	if s.relay != nil {
+		_ = s.relay.Close()
+		s.relay = nil
+	}
 	if s.host == nil {
 		return nil
 	}
@@ -84,4 +102,37 @@ func (s *Service) Close() error {
 
 func (s *Service) Metrics() *metrics.Metrics {
 	return s.metrics
+}
+
+func (s *Service) advertisedAddrs(_ []ma.Multiaddr) []ma.Multiaddr {
+	return []ma.Multiaddr{s.cfg.Announce}
+}
+
+func (s *Service) allowReservationAddr(addr ma.Multiaddr) bool {
+	return bytes.HasPrefix(addr.Bytes(), s.cfg.Announce.Bytes())
+}
+
+func (s *Service) relayOptions() []relayv2.Option {
+	return []relayv2.Option{
+		relayv2.WithResources(s.relayResources()),
+		relayv2.WithACL(NewACL(s.cfg.AllowedPeers)),
+		relayv2.WithReservationAddressFilter(s.allowReservationAddr),
+		relayv2.WithMetricsTracer(NewTracer(s.metrics)),
+	}
+}
+
+func (s *Service) relayResources() relayv2.Resources {
+	res := relayv2.DefaultResources()
+	res.ReservationTTL = s.cfg.Limits.ReservationTTL
+	res.MaxReservations = s.cfg.Limits.MaxReservations
+	res.MaxReservationsPerPeer = s.cfg.Limits.MaxReservationsPerPeer
+	res.MaxReservationsPerIP = s.cfg.Limits.MaxReservationsPerIP
+	res.MaxReservationsPerASN = s.cfg.Limits.MaxReservationsPerIP
+	res.MaxCircuits = s.cfg.Limits.MaxCircuitsPerPeer
+	res.BufferSize = s.cfg.Limits.BufferSize
+	res.Limit = &relayv2.RelayLimit{
+		Duration: s.cfg.Limits.CircuitDuration,
+		Data:     s.cfg.Limits.CircuitBytes,
+	}
+	return res
 }
