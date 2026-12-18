@@ -15,7 +15,7 @@
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、自动化验收测试、结构判据与文档（复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测（P0-4 本地支撑；外部跨网核验仍不在本轮；含返修轮与返修轮二进行中） | 进行中 |
+| p04-probe | 分机验收工具与反向代理实测（P0-4 本地支撑；外部跨网核验仍不在本轮；含返修轮与返修轮二） | 已完成 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测 | 未开始 |
 
@@ -71,7 +71,7 @@
 
 ### 7.1 目标、范围与 P0-4 绑定
 
-状态：进行中（复开返修二：交换流实际连接校验与公开 DNS 测试隔离；仅本机回环与本地等效反代验收；CardMind P0-4 第 6 项外部跨网核验仍未开始，不由本轮关闭）。
+状态：已完成（复开返修二：交换流实际连接校验与公开 DNS 测试隔离；仅本机回环与本地等效反代验收；CardMind P0-4 第 6 项外部跨网核验仍未开始，不由本轮关闭）。
 
 本轮对应 CardMind `docs/go-rewrite-plan.md` 的 `P0-4`（libp2p 两真实进程、强制 Circuit Relay v2、失败回退与断线恢复）的本地支撑：在仓库根用 Go 构建 `cmd/relay-probe`，以显式 WSS multiaddr 连接指定中继，在两个独立进程之间执行一次无直连、无发现、无代理绕行的受限中继双向合成数据验证，并验证标准 WSS 反代等效场景（本机 TLS 终止 + 精确根路径 `/` Upgrade 代理）。本轮只提供本机回环等效证据，**不关闭** P0-4 第 6 项外部跨网验证；CardMind 文档与代码不修改。
 
@@ -115,9 +115,9 @@
 2. **断线监听通道关闭语义**：`WatchRelayDisconnect` 的通知通道改为无缓冲并在收到匹配断线事件时 `close(lost)`，取消、非 relay 事件与订阅关闭不假报断线，订阅关闭不泄漏。先提交真实失败测试（收到事件后读取返回 `ok=false`、无消费者时也能退出且不阻塞、取消/非 relay 事件不关闭），再实现绿与重构分别单独提交；重新运行 `watch.go` 变异测试要求 0 存活 0 未覆盖。
 3. **验证与记录**：本轮开始前作用域 `cmd/relay-probe internal/probe` 的 crapper/dryer/mutator 完整基线已记录（crapper 最差 8.1、dryer 无重复、mutator 442 sites 中 441 杀死 1 存活 0 未覆盖），每条改动后重测；最终严格 CRAP < 10、dryer `--threshold 0.8` 无重复、mutator `--no-coverage --mutate-all` 442/442 杀死、0 存活 0 未覆盖（所有目标 Go 文件逐文件运行）。全量 Go/Rust 门禁、格式/静态检查、独立黑盒与本机 WSS 反代驱动自验均通过；完成进度在 `docs/go-relay-progress.md` 第 10 节与最后单独提交记录。
 
-### 7.7 返修轮二计划（复开进行中）
+### 7.7 返修轮二记录（已完成）
 
-状态：进行中。`task.md` 任务描述不变，验收标准不放宽；只修复独立复验发现的两项阻断，不改已有字段语义、不弱化测试。
+状态：已完成。`task.md` 任务描述不变，验收标准不放宽；只修复独立复验发现的两项阻断，不改已有字段语义、不弱化测试。两项修复均先红后绿、补测、重构、文档分开提交；最终全量门禁、sandbox 限回环全量测试、严格结构判据（CRAP 最差 8.1042、dryer 无重复、mutator 448/448 全杀）、lead 脚本与黑盒自验通过，详见 `docs/go-relay-progress.md` 第 11 节。
 
 1. **交换流实际连接校验与来源**：`DialSession` 在 `h.NewStream` 取得成功后，以实际新建交换流的 `stream.Conn()` 为准：对其做 `connInfoFrom(stream.Conn(), expected)` 与 `validateExchangeConn(info, false)` 校验，`Outcome` 的 `connstate_transport`/`connstate_security` 来自 `stream.Conn().ConnState()`；必须核验实际流连接是预期 peer、有限、中继路径，不再以先前 `ConnsToPeer(expected)` 的候选连接取值。保留对 `ConnsToPeer` 连接数与路径的基本检查（不可绕过），候选连接与实际流不一致时必须失败（如独立复验中候选 `Security=/noise` 而实际流为空的情形）。先加真实行为红测（fake host/stream 让候选连接与 `stream.Conn()` 状态不同；旧实现返回候选值而测试期待实际流或被拒，且红失败是行为错误而非编译失败），单独提交红；再最小实现绿、补测、重构分别单独提交；同步更新 `docs/go-relay-probe.md`，明确 `connstate_*` 来自实际交换 `stream.Conn()`，既有 `transport`/`security` 逻辑语义保持。
 2. **公开 DNS 参数测试隔离外部网络**：`integration/probe/flags_test.go` 的 `valid public dns form is accepted by argument parsing` 不再进入 `h.Connect` 与 libp2p DNS resolver。改为不触发任何外部 DNS/网络的测试（例如保留有效公网 WSS 参数但用不存在的绝对路径 `-key` 让身份加载阶段快速失败，或纯参数校验入口）；先记录旧用例的解析风险或隔离证据，再改测试。扫描所有测试确认其余用例只访问回环；必要时用 macOS `sandbox-exec` 只允许本地回环出站后跑全量 Go 测试作为无外联证据（报命令与退出码，不声称实际抓包）。
