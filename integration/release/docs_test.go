@@ -83,6 +83,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"relay-probe keygen -key",
 		"relay-probe listen -key",
 		"relay-probe dial -key",
+		`-o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe`,
 		"-relay",
 		"-peer",
 		"-timeout",
@@ -192,6 +193,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"-skip-verify",
 		"--config",
 		"relay.toml",
+		"sudo install -d -m 0700 /var/lib/cardmind-relay-probe",
 		"部署完成",
 		"已部署",
 	} {
