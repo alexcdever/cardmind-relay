@@ -1,3 +1,5 @@
 /target
 *.db
 .DS_Store
+/.worktrees/
+/.pipeline/
