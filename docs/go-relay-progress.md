@@ -1,13 +1,13 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。本轮范围为 `p04-relay` 受限 Go 中继服务的实现自验；外部部署与真实双异网核验不在本轮。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，已完成；含返修轮与返修轮二，仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测 | 未开始 |
+| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二） | 已完成 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
@@ -29,7 +29,7 @@
 | 复核三轮：公告拒绝保留用途域（`.onion`/`.alt` 及同类，保留 `.example` 占位，纯语法不外部解析；真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：配置错误信息不回显未知/重复字段名等用户输入（真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 已完成 |
-| 分机验收工具与反向代理实测 | 后续核验（p04-probe） | 未开始 |
+| 分机验收工具与反向代理实测 | 后续核验（p04-probe，仅本机等效） | 已完成 |
 | 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
 
@@ -123,3 +123,90 @@
   - `cargo test --locked --all-features` 43 项通过（30+5+3+5、无跳过；`f3full-rust-bgty7cpb.log`）；`cargo fmt --check` exit 0（`f3full-rustfmt-q2rjtled.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`f3full-clippy-yg5g_i2h.log`）。
 - 独立黑盒：构建 `f3-build-6i0a2wn2.log`；`python3 /tmp/p04-lead.oBJofknR/lead-final-check.py /tmp/p04-relay-blackbox/cardmind-relay` PASS（含 `.onion`/`.alt`/`.localhost`/`.home.arpa` 主动非零拒绝、坏身份、HEAD 405、SIGTERM；`f3-leadfinal-ak0f2jd8.log`）；`lead-check.py` PASS（`f3-leadcheck-c9bl631h.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`f3-blackbox-qq1t4jrn.log`）。
 - 约束：不改写既有历史；只动原 scope；未改 CardMind、许可服务、旧 Rust/旧文档内容、主机配置、task.md 与 reviewer.md；未 push/部署/外测。
+
+
+## 9. p04-probe（分机验收工具与 WSS 反代实测）
+
+- 状态：已完成（含返修轮：保留原始 `ConnState` 字段与断线关闭通道语义；仅本机回环 + 本机独立 TLS 终止精确 `/` Upgrade 反代等效验收）。
+- 绑定：支撑 CardMind `P0-4` 本地验收；P0-4 第 6 项真实跨网/外部中继仍为未开始/阻塞，不用本机回环等效结果替代；不修改 CardMind。
+- 范围：`cmd/relay-probe/`、`internal/probe/`、`integration/probe/`、`docs/go-relay-probe.md`、`docs/go-relay-plan.md`、`docs/go-relay-progress.md`、`README.md`、`.gitignore`、`go.mod`、`go.sum`（实际未改 `.gitignore`、`go.mod`、`go.sum`）。
+- 开始计划/进度：计划见 `docs/go-relay-plan.md` 第 7 节；开始文档单独提交 `7ab0a88`。最终状态由本文件最后的单独进度提交记录。
+- 结构工具：`.pipeline/tools/` 并排 crapper `fdd0c01387e4211c74b23c2cdd11c06d90883838`、dryer `ad371d460854b937039410d2c3889a4da94a753a`、mutator `264dc965fa79b60942018143e7e323b517635a69`；Python 3.15，`.venv` 实体目录，`tree-sitter-language-pack<2`（1.29.0），解析器缓存含 Go；工具源码/.venv/.metrics 不进提交，`.metrics` 已清理。
+- 改动前结构基线（main@2db7b49，既有 `internal cmd`）：crapper exit 0 最差 8.064（`p04-base-crap-bl5voi8s.log`）；dryer exit 0 无重复（`p04-base-dry-b5bk6qbn.log`）。
+- 首次完整实现后结构基线（重构前 `internal cmd`，涵盖新 probe 包）：crapper `--threshold 10 internal cmd` exit 2，最差 420.0（`validateEndpointArgs` 0 覆盖，日志 `p04-crap1-c1o6x6b8.log`）；dryer `--threshold 0.8 internal cmd` exit 0 但报告 3 个重复候选（config/relayaddr 的保留域与数字判断、两个 cmd 的 keygen/init 结构，日志 `p04-dry1-qmjmy_gk.log`）。
+- 最终结构判据（全部命令经 180 秒硬超时、`GOPROXY=off`、cwd 为工作树根）：
+  - crapper `--threshold 9.99 internal cmd` exit 0，最差 8.1042（`dialReceiveAndEcho` CC8 88.2%；`parseJSONObject` 8.064；均严格 < 10；日志 `p04-str-final3-crap.log`）。
+  - dryer `--threshold 0.8 internal cmd` exit 0，`No duplicate candidates found.`（日志 `p04-str-final3-dry.log`）。
+  - mutator `--no-coverage --mutate-all --max-workers 4 --timeout-factor 2 --test-command "go test -mod=readonly -count=1 -timeout=30s ./internal/probe"`（主入口用 cmd+internal）逐文件终态：cmd/relay-probe/main.go 26/26；args.go 46/46；exchange.go 70/70；gater.go 53/53；relayaddr.go 88/88；reservation.go 73/73；session.go 46/46；execute.go 25/25；host.go 4/4；output.go 1/1；tls.go 2/2；watch.go 8/8；合计 442/442 全部杀死，0 存活 0 未覆盖，score 100%（日志 `p04-mut-main3.log`、`p04-mut-args2.log`、`p04-mut-exchange-final2.log`、`p04-mut-gater2.log`、`p04-mut-relayaddr3.log`、`p04-mut-reservation3.log`、`p04-mut-session-final2.log`、`p04-mut-execute3.log`、`p04-mut-execute2.log`）；初始基线主入口曾 1 存活（`args[1:]` 索引变异，`p04-mut-test-main.log`），由 `cliArgs` 单测与最终运行关闭。
+- 红绿链与提交（main@2db7b49 之上）：
+  - 开始：`7ab0a88`。
+  - 验收标准 1：红 `8f94523` → 绿 `8269b47` → 补测 `8cfeb1d`；日志 `p04-c1-red-4xcyfper.log`、`p04-c1-green2-qvhga9hj.log`、`p04-c1-unit-vunedufc.log`。
+  - 验收标准 2：红 `02410dd` → 绿 `5b970cf` → 补测 `8cf3051`；日志 `p04-c2-red-ss144m6k.log`、`p04-c2-green-p6s1sqhv.log`、`p04-c2-unit3-r6swg7h1.log`。
+  - 验收标准 3：红 `32574a6`（测试绑定修正 `e61df36`）→ 绿 `c8e9b1d` → 补测 `8b48990`；日志 `p04-c3-red2-o8g21kml.log`、`p04-c3-green2-ryqnyx7k.log`、`p04-c3-unitall-4xkcsdxp.log`。
+  - 验收标准 4：红 `e4eb0ff`（断言修正 `74bbccf`）→ 绿 `5d5c947` → 补测 `dc63bb5`；日志 `p04-c4-red-uu8ud2qc.log`、`p04-c4-green3-9bwu_y53.log`、`p04-c4-unit6-1ck363ko.log`。
+  - 验收标准 5：红 `e719167`（编译修正 `f4a9a6f`）→ 绿 `e94d3d0` → 补测 `f7f0fd2`；日志 `p04-c5-red2-50974wbq.log`、`p04-c5-green-1nzh7oy6.log`、`p04-c5-unit-w9_2l6z2.log`。
+  - 结构重构/增强与收尾：`bfbf491`（拆分端点流程、补充内部测试）、`1d2fac1`（降低复杂度、补充门禁/边界/变异测试）、`3ff80b3`（`docs/go-relay-probe.md` 与 README 索引）、`572b610`（final-ack 与交换流有序关闭修复，修复全量并发下丢最终帧问题）、`5a1341d`（final-ack/关闭边界单测）、`c831c15`（文档补 final-ack 说明）。
+- 全量门禁（每条 180 秒硬超时）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...` exit 0，10 个包全通过（`p04-final-go-lok0c8nz.log`）；`go vet ./...` exit 0（`p04-final-vet-piew0s1q.log`）；`go mod verify` all modules verified（`p04-final-mod-_a7r9rz7.log`）；`gofmt -l` 空（`p04-final-fmt-9i9wxt2v.log`）；`git diff --check` exit 0（`p04-final-diff-5vjk3hza.log`）。
+  - `cargo test --locked --all-features` 43 项通过（30+5+3+5，无跳过；`p04-full-rust-y9omdjck.log`）；`cargo fmt --check` exit 0（`p04-full-rustfmt-a32kxfxz.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`p04-full-clippy-wl4x_ka4.log`）。
+- 独立入口黑盒：构建服务与探针到临时目录后运行 `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS（`p04-final-lead-wss-xkaoumew.log`：`PASS loopback TLS, path /, SNI, 101 2 reservations 1.0 forwarded 1.0 relay bytes 19312.0`，两端 `reaped ... 0`，stdout 含 `path:/p2p-circuit`、`limited:true`、`transport:p2p-circuit`、`security:/noise`、`listen_addrs:[]`）；服务复验 `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（`p04-final-lead-check-y6brhsyp.log`）。
+- 边界：本轮已验证本机回环真实独立进程、本机 TLS 终止精确 `/` Upgrade 反代等效、voucher/公告/门禁/受限交换/指标/无泄漏/失败路径与旧测试回归；**未做**真实 nginx/生产反代、真实双异网、公网 DNS/TLS 443 部署与长期运行；P0-4 外部跨网项仍未开始。占位域名仅 `relay.example.com`。
+- 完成进度由本文件最后的单独提交记录。
+
+## 10. p04-probe 返修轮（已完成）
+
+- 状态：已完成。本轮继续修复，任务描述 `.pipeline/task.md` 不变，验收标准不放宽；独立审查发现的两处问题均先红后绿并重构、文档与测试真实一致。
+- 开始提交（单独）：计划重开 `8990573`；进度重开 `8a5dc6c`。完成计划状态 `ef0bb0f`；完成进度由本文件最后的单独提交记录。
+- 修复一：输出原始 `ConnState` 字段
+  - 红 `2b1962c`：`TestResultEventSerializesRawConnStateFields` 序列化 round-trip/emitResult 缺 `connstate_transport`/`connstate_security` 失败（`p04r-red1-unit-i6gjsn77.log`）；真实两端 `TestRelayOnlyProbeForwardingJSONMetricsAndNoLeak` 监听端 `connstate_transport = <nil>` 失败（`p04r-red1-int-j8dqphlt.log`）。
+  - 绿 `ba95750`：`Outcome`/`ResultEvent` 增加原样复制的 `connstate_transport` 与 `connstate_security`；现有 `transport:"p2p-circuit"`、`security:"/noise"` 字段名称与逻辑含义保留。真实两端实测字段：listen 逻辑 `transport=p2p-circuit`、`security=/noise`，原始 `connstate_transport=tcp`、`connstate_security=/noise`；dial 逻辑相同，原始 `connstate_transport=p2p-circuit`、`connstate_security=""`（JSON 保留空字符串字段）。日志 `p04r-green1-unit-t1xls4p_.log`、`p04r-green1-int-7wlu9ifn.log`。
+  - 补测 `14404ea`：覆盖 `validateDialConnection` 错误分支；绿后首次 session mutator 为 46/47、1 存活（`p04r-sgreen-mut-session-noub731m.log`），补测后 47/47（`p04r-sbase-mut-session-ysnrak4n.log`）。
+  - 重构 `5795443` + `e3c9d9b`：引入 `verifiedConn` 区分逻辑与原始字段、共享 `verifiedConnFor`、消除 dryer 重复候选；中间 `p04r-sref-dry-uihqfua2.log` 曾报 0.83 重复、`p04r-sref2-dry-x8232e0q.log` 0.82，最终 `p04r-sref3-dry-00f2k0_m.log` 无重复；重构后 `p04r-sref3-mut-session-_8l041k6.log` 47/47 与基线一致。
+  - 文档 `6211691`：更新 `docs/go-relay-probe.md` 与计划字段说明，明确 `transport` 是经 multiaddr 与 `ConnState` 验证的逻辑电路路径、`security` 是 host 仅 Noise 配置并由入站安全状态验证的协商配置，不能冒称 outbound 原始 `ConnState.Security`；原始字段为权威实测。
+- 修复二：断线监听关闭通道（该 mutation 修复是测试覆盖既有断线行为）
+  - 红 `a681a5b`：新增测试验证收到事件后读取返回 `ok=false`（旧实现容量 1 缓冲发送值、不关闭导致失败），无消费者时不得阻塞，取消/非 relay 事件仍不关闭，订阅关闭不泄漏；红日志 `p04r-wred-test-oy23tz94.log`。
+  - 绿 `62ed19e`：`make(chan struct{})` 无缓冲并在匹配断线事件分支 `close(lost)`，仅事件分支关闭；日志 `p04r-wgreen-test-7m_q18xl.log`，绿基线 `p04r-wgreen-mut-watch-hrpo6_jl.log` 7/7、0 存活 0 未覆盖。
+  - 重构 `5eb65e4`：提取 `watchRelayEvents`，更新注释；日志 `p04r-wref-test-y9y5sya9.log`、`p04r-wref-mut-watch-q4wz0do0.log` 7/7 与基线一致；文档 `7e01f04` 说明断线通知语义。
+- 结构判据记录（全部经 `/tmp/p04-lead.oBJofknR/run`，180 秒硬超时，`GOPROXY=off`，作用域 `cmd/relay-probe internal/probe`）：
+  - 改动前完整基线（`d4028bf`）：crapper exit 0 最差 8.1（`p04r-base-crap-f24h79lq.log`）；dryer exit 0 无重复（`p04r-base-dry-mx13pzee.log`）；mutator 442 sites、441 杀死、1 存活（watch 7/8，`1 -> 0`）、0 未覆盖；非 watch 434 sites 零存活零未覆盖（`p04r-base-mut-*.log`）。
+  - 改后重测：session 最小实现+补测 47/47；session 重构后 47/47；execute 25/25（`p04r-sref-mut-execute-_imrzoj_.log`）；output 1/1（`p04r-sref-mut-output-gzjjtwod.log`）；watch 最小实现 7/7 与重构后 7/7（`p04r-wgreen-mut-watch-hrpo6_jl.log`、`p04r-wref-mut-watch-q4wz0do0.log`）。
+  - 最终完整（`5eb65e4`/`ef0bb0f` 代码树，全部目标 Go 文件逐文件）：crapper exit 0 最差 8.1（严格 < 10，`p04r-final-crap-_ldxoc3k.log`）；dryer `--threshold 0.8` exit 0，`No duplicate candidates found.`（`p04r-final-dry-9jb3gyvi.log`）；mutator 442/442 全部杀死、0 存活 0 未覆盖：main 26/26、args 46/46、env 0、exchange 70/70、execute 25/25、gater 53/53、host 4/4、output 1/1、relayaddr 88/88、reservation 73/73、session 47/47、tls 2/2、watch 7/7（`p04r-final-mut-*.log`）。相对旧基线总量不变（442），watch 8→7、session 46→47，全部杀死。
+- 全量门禁（每条 180 秒硬超时，均 exit 0）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...` 10 个包全通过（`p04r-full-gotest-tbd0ywzx.log`）；`go vet ./...` exit 0（`p04r-full-vet-f3vc53i1.log`）；`go mod verify` all modules verified（`p04r-full-mod-navvvff0.log`）；`gofmt -l` 空（`p04r-full-fmt-1lwbk1_u.log`）；`git diff --check` exit 0（`p04r-full-diff-lj1oacjc.log`）。
+  - `cargo test --locked --all-features` 43 项通过（30+5+3+5，无跳过；`p04r-full-rust-f9lc7mvu.log`）；`cargo fmt --check` exit 0（`p04r-full-rustfmt-gofu4qk2.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`p04r-full-clippy-ot2as32l.log`）。
+- 独立黑盒自验（使用本次新构建的服务与探针二进制）：
+  - `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS：`PASS loopback TLS, path /, SNI, 101 2 reservations 1.0 forwarded 1.0 relay bytes 19312.0`，所有子进程 `reaped ... 0`；两端真实输出原始字段：listen `"transport":"p2p-circuit","security":"/noise","connstate_transport":"tcp","connstate_security":"/noise"`，dial `"transport":"p2p-circuit","security":"/noise","connstate_transport":"p2p-circuit","connstate_security":""`；输出无载荷/私钥/voucher 泄漏（`p04r-full-leadwss-_u6oiv37.log`）。
+  - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（身份、重启、DNS、白名单、HTTP、SIGTERM，全部 reaped；`p04r-full-leadfinal-teduyjj_.log`）。
+  - `/tmp/p04-relay-blackbox`：直接从模块目录运行 `go run . <service>` 得到 `BLACKBOX PASS ALL`（`p04r-full-blackbox-rw33wweu.log`）；先前直接 `go run /tmp/p04-relay-blackbox` 被 Go 以 outside main module 拒绝（命令路径形态限制，非测试失败，`p04r-full-blackbox-n8i2_94a.log`）。
+- 清理与约束：`.metrics/`、工作树 `target/` 与临时二进制目录已清理；保留 `.pipeline/tools/` 与主树共享 `target` 构建缓存；无残留子进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。最后完成进度单独提交后工作区干净。
+
+## 11. p04-probe 复开返修轮二（已完成）
+
+- 状态：已完成。`task.md` 任务描述不变，验收标准不放宽；修复独立复验 `probe-review2` 的两项阻断（交换流实际连接的 `ConnState` 来源与公开 DNS 参数测试隔离）。
+- 续干起点：分支 `p04-probe`，HEAD `4ae7588`，工作区干净；旧 `executor.md`/`reviewer.md` 已清理；计划见 `docs/go-relay-plan.md` 第 7.7 节。
+- 开始提交（单独）：计划重开 `75c5c74`；进度重开 `cf3a1ac`。完成计划提交 `c8ece72`；完成进度由本文件最后单独提交记录。
+- 改动前结构基线（`4ae7588` 代码树，作用域 `cmd/relay-probe internal/probe`，全部 `GOPROXY=off`、180 秒硬超时、sandbox 限回环）：
+  - crapper `--threshold 9.99` exit 0，`.metrics/crap.edn` 核查最差 8.1042（`dialReceiveAndEcho` CC8 覆盖率 88.2353%，严格 < 10；`p04r2-base-crap-6myx7sed.log`）。
+  - dryer `--threshold 0.8` exit 0，`No duplicate candidates found.`（`p04r2-base-dry-xpqg4cue.log`）。
+  - mutator `--no-coverage --mutate-all` 逐文件全目标：session 47/47、watch 7/7、args 46/46、exchange 70/70、execute 25/25、gater 53/53、host 4/4、main 26/26、output 1/1、relayaddr 88/88、reservation 73/73、tls 2/2、env 0；合计 442 sites，442 杀死、0 存活、0 未覆盖（`p04r2-base-mut-*.log`）。
+- 修复一：DialSession 以实际交换流 `stream.Conn()` 校验并取值
+  - 红 `54f29d0`：fake host/stream 让 `ConnsToPeer` 候选连接与交换流 `stream.Conn()` 在 security、remoteAddr、peer、limited、path、transport 上不同；旧实现忽略实际流、返回候选值且 err=nil，7 个子用例行为失败（`p04r2-red-session-unit-etfozqjk.log`）。
+  - 绿 `1dd094a`：`h.NewStream` 后对 `connInfoFrom(stream.Conn(), expected)` 做 `validateExchangeConn(info, false)`，Outcome 原始字段取自实际流连接；保留 `ConnsToPeer` 连接个数与路径基本检查，候选连接与实际流不一致时失败；校验失败 `stream.Reset()`。定向与 internal/integration 测试通过（`p04r2-green-session-unit-dw696paa.log`、`p04r2-green-session-int-1w_symwf.log`）；绿后 crapper 最差仍 8.1042、dryer 无重复、session mutator 53/53（`p04r2-green-crap-1xp4yzvj.log`、`p04r2-green-dry-_lc9gr09.log`、`p04r2-green-mut-session-7_xbq8iy.log`）。
+  - 补测 `5c0bff3`：覆盖 DialSession 连接失败、候选计数错误、建流失败、交换失败路径，并断言校验失败必须 reset 且不 close；session mutator 53/53（`p04r2-supp-session-unit-xg437gyq.log`、`p04r2-supp-mut-session-s40milgk.log`）。
+  - 重构 `327251d`：拆出纯输入校验 `validateDialConns(candidate, actual)`，行为不变；session mutator 53/53、dryer 无重复（`p04r2-ref-session-unit-wj4uf6oz.log`、`p04r2-ref-mut-session-j6yopblb.log`、`p04r2-ref-dry-*.log`）。
+  - 文档 `ff00e36`：`docs/go-relay-probe.md` 明确 `connstate_*`、`path`、`limited` 取自承载交换协议的实际流 `stream.Conn()`，保留候选基本检查并在不一致时失败；原有 `transport`/`security` 逻辑语义不变；计划 7.2 同步。
+- 修复二：公开 DNS 参数测试不再触发外部解析/网络
+  - 改测试前旧版本风险证据：旧 CLI 相同参数（有效 keyA/peerB + 有效公网 DNS WSS）在 sandbox 限回环 + `GODEBUG=netdns=go+2` 下输出 `hostLookupOrder(relay.example.com) = files,dns` 后连接失败退出 1（`p04r2-dns-ev-cli-wxz13byz.log`，出站被拒、0.02s）；旧子测试同 sandbox 通过（`p04r2-oldtest-sandbox-5g_8c6hn.log`）。
+  - 隔离 `1af7dd8`：`flags_test.go` 该用例改用有效公网 DNS WSS 参数但 `-key` 指向缺失绝对路径，在身份加载阶段退出 1（stdout 空、stderr 含 `identity file unavailable`、不含 `connect relay`/`failed to dial`，<5s 且不进入 Execute）；定向测试 exit 0（`p04r2-dns-test-b7u4lpwb.log`）；同参数 `GODEBUG=netdns=go+2` 无 DNS 查询输出（`p04r2-dns-newcli-_j73ypp5.log`）。
+  - 全测试扫描确认其余用例仅访问回环；除该空 key 用例外的公网 DNS 仅用于参数拒绝或纯语法解析；全量 Go 测试在 sandbox（只允许 localhost 出站）+`GODEBUG=netdns=go` 下 exit 0，10 个包通过（`p04r2-full-gotest-sandbox-9icrgzqz.log`；不声称实际抓包）。
+- 改后结构判据（最终树 `ff00e36`，全部 `GOPROXY=off`、180 秒硬超时、sandbox 限回环）：
+  - crapper `--threshold 9.99 cmd/relay-probe internal/probe` exit 0，`.metrics/crap.edn` 117 项最差 8.1042 严格 < 10；`DialSession` CC7 覆盖率 94.7368% CRAP 7.0071（`p04r2-final-crap-cao18i9x.log`）。
+  - dryer `--threshold 0.8` exit 0，`No duplicate candidates found.`（`p04r2-final-dry-1qrhbsqw.log`）。
+  - mutator `--no-coverage --mutate-all` 逐文件全目标：main 26/26、args 46/46、env 0、exchange 70/70、execute 25/25、gater 53/53、host 4/4、output 1/1、relayaddr 88/88、reservation 73/73、session 53/53、tls 2/2、watch 7/7；合计 448/448 全杀、0 存活、0 未覆盖（相对基线 442，session 47→53、+6；`p04r2-final-mut-*.log`）。
+- 全量门禁（每条 180 秒硬超时，均 exit 0）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...` 10 个包通过（`p04r2-full-gotest-7xay387m.log`）；sandbox 版本 10 个包通过（见上）；`go vet ./...` exit 0（`p04r2-full-vet-p6hklnv3.log`）；`go mod verify` all modules verified（`p04r2-full-mod-o9498moc.log`）；`gofmt -l .` 空（`p04r2-full-fmt-w58xao_o.log`）；`git diff --check` 与 `4ae7588..HEAD` diff check exit 0（`p04r2-full-diff-qg_yfhbc.log`、`p04r2-full-diff-commits-vybn7gic.log`）。
+  - `cargo test --locked --all-features` 43 项通过（30+5+3+5，`p04r2-full-rust-kd0ff78_.log`）；`cargo fmt --check` exit 0（`p04r2-full-rustfmt-59t988fs.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`p04r2-full-clippy-d4y6z6ru.log`）。
+- 独立黑盒自验（使用当前树新构建的服务与探针二进制）：
+  - `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS（`p04r2-full-leadwss-nt22nra9.log`）：listen 原始 `connstate_transport=tcp`、`connstate_security=/noise`；dial 原始 `connstate_transport=p2p-circuit`、`connstate_security=""`；`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`；输出无 payload marker、私钥或 voucher 原文（仅 `voucher_verified` 布尔字段），所有子进程 `reaped ... 0`。
+  - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（`p04r2-full-leadfinal-fok9zalg.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`p04r2-full-blackbox-5gsptajn.log`）。
+- 清理与约束：`.metrics/`、工作树 `target/`、临时 `/tmp/p04r2-lead-bin`、`/tmp/p04r2-dns-ev*`、sandbox profile/脚本已清理；保留 `.pipeline/tools/` 与共享主树 `target`；无残留进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。`scope_check.js` verdict clean（outOfScope 空）；最后完成进度单独提交后工作区干净。
