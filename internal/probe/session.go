@@ -17,15 +17,17 @@ import (
 
 // Outcome is the verified result of one probe endpoint session.
 type Outcome struct {
-	Path          string
-	Limited       bool
-	Transport     string
-	Security      string
-	ListenAddrs   []string
-	SentBytes     int
-	ReceivedBytes int
-	EchoedBytes   int
-	Verified      bool
+	Path               string
+	Limited            bool
+	Transport          string
+	Security           string
+	ConnStateTransport string
+	ConnStateSecurity  string
+	ListenAddrs        []string
+	SentBytes          int
+	ReceivedBytes      int
+	EchoedBytes        int
+	Verified           bool
 }
 
 type connInfo struct {
@@ -94,24 +96,27 @@ func validateOutboundConn(info connInfo) (string, string, error) {
 	return "p2p-circuit", secure, nil
 }
 
-func newOutcome(transport, security string, addrs []string, stats ExchangeStats) Outcome {
+func newOutcome(transport, security, rawTransport, rawSecurity string, addrs []string, stats ExchangeStats) Outcome {
 	return Outcome{
-		Path:          "/p2p-circuit",
-		Limited:       true,
-		Transport:     transport,
-		Security:      security,
-		ListenAddrs:   addrs,
-		SentBytes:     stats.SentBytes,
-		ReceivedBytes: stats.ReceivedBytes,
-		EchoedBytes:   stats.EchoedBytes,
-		Verified:      true,
+		Path:               "/p2p-circuit",
+		Limited:            true,
+		Transport:          transport,
+		Security:           security,
+		ConnStateTransport: rawTransport,
+		ConnStateSecurity:  rawSecurity,
+		ListenAddrs:        addrs,
+		SentBytes:          stats.SentBytes,
+		ReceivedBytes:      stats.ReceivedBytes,
+		EchoedBytes:        stats.EchoedBytes,
+		Verified:           true,
 	}
 }
 
 // ListenSession validates the inbound limited circuit connection and runs the
 // listener side of the exchange protocol.
 func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expected peer.ID) (Outcome, error) {
-	transport, security, err := validateExchangeConn(connInfoFrom(stream.Conn(), expected), true)
+	info := connInfoFrom(stream.Conn(), expected)
+	transport, security, err := validateExchangeConn(info, true)
 	if err != nil {
 		stream.Reset()
 		return Outcome{}, err
@@ -126,7 +131,7 @@ func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expe
 		return Outcome{}, err
 	}
 	_ = stream.Close()
-	return newOutcome(transport, security, directListenAddrs(h), stats), nil
+	return newOutcome(transport, security, info.transport, info.security, directListenAddrs(h), stats), nil
 }
 
 func finishListenerStream(stream network.Stream) error {
@@ -162,7 +167,7 @@ func DialSession(ctx context.Context, h host.Host, relay RelayAddr, expected pee
 	if err := h.Connect(ctx, peer.AddrInfo{ID: expected, Addrs: []ma.Multiaddr{circuit}}); err != nil {
 		return Outcome{}, errors.New("connect remote via relay failed")
 	}
-	transport, security, err := validateDialConnection(h, expected)
+	info, transport, security, err := validateDialConnection(h, expected)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -170,7 +175,7 @@ func DialSession(ctx context.Context, h host.Host, relay RelayAddr, expected pee
 	if err != nil {
 		return Outcome{}, err
 	}
-	return newOutcome(transport, security, directListenAddrs(h), stats), nil
+	return newOutcome(transport, security, info.transport, info.security, directListenAddrs(h), stats), nil
 }
 
 func circuitAddr(relay RelayAddr, expected peer.ID) (ma.Multiaddr, error) {
@@ -182,12 +187,17 @@ func circuitAddr(relay RelayAddr, expected peer.ID) (ma.Multiaddr, error) {
 	return addr, nil
 }
 
-func validateDialConnection(h host.Host, expected peer.ID) (string, string, error) {
+func validateDialConnection(h host.Host, expected peer.ID) (connInfo, string, string, error) {
 	conns := h.Network().ConnsToPeer(expected)
 	if len(conns) != 1 {
-		return "", "", errors.New("unexpected relayed connection count")
+		return connInfo{}, "", "", errors.New("unexpected relayed connection count")
 	}
-	return validateExchangeConn(connInfoFrom(conns[0], expected), false)
+	info := connInfoFrom(conns[0], expected)
+	transport, security, err := validateExchangeConn(info, false)
+	if err != nil {
+		return connInfo{}, "", "", err
+	}
+	return info, transport, security, nil
 }
 
 func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, bytesLen int) (ExchangeStats, error) {

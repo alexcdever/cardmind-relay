@@ -111,20 +111,22 @@ func writeReadyEvent(stdout io.Writer, cfg EndpointConfig, info ReservationInfo)
 
 func emitResult(stdout, stderr io.Writer, cfg EndpointConfig, outcome Outcome) int {
 	result := ResultEvent{
-		Event:         "result",
-		Role:          cfg.Role,
-		Peer:          cfg.ID.ID.String(),
-		RemotePeer:    cfg.PeerID.String(),
-		Relay:         cfg.Relay.RelayID.String(),
-		Path:          outcome.Path,
-		Limited:       outcome.Limited,
-		Transport:     outcome.Transport,
-		Security:      outcome.Security,
-		ListenAddrs:   outcome.ListenAddrs,
-		SentBytes:     outcome.SentBytes,
-		ReceivedBytes: outcome.ReceivedBytes,
-		EchoedBytes:   outcome.EchoedBytes,
-		Verified:      outcome.Verified,
+		Event:              "result",
+		Role:               cfg.Role,
+		Peer:               cfg.ID.ID.String(),
+		RemotePeer:         cfg.PeerID.String(),
+		Relay:              cfg.Relay.RelayID.String(),
+		Path:               outcome.Path,
+		Limited:            outcome.Limited,
+		Transport:          outcome.Transport,
+		Security:           outcome.Security,
+		ConnStateTransport: outcome.ConnStateTransport,
+		ConnStateSecurity:  outcome.ConnStateSecurity,
+		ListenAddrs:        outcome.ListenAddrs,
+		SentBytes:          outcome.SentBytes,
+		ReceivedBytes:      outcome.ReceivedBytes,
+		EchoedBytes:        outcome.EchoedBytes,
+		Verified:           outcome.Verified,
 	}
 	if err := WriteJSONLine(stdout, result); err != nil {
 		fmt.Fprintln(stderr, cfg.Role+": write result:", err)
