@@ -351,15 +351,20 @@ func (c fakeDialConn) RemoteMultiaddr() ma.Multiaddr { return c.remoteAddr }
 
 type fakeDialSessionHost struct {
 	host.Host
-	net    network.Network
-	stream network.Stream
+	net        network.Network
+	stream     network.Stream
+	connectErr error
+	streamErr  error
 }
 
 func (h *fakeDialSessionHost) Network() network.Network { return h.net }
 func (h *fakeDialSessionHost) Connect(context.Context, peer.AddrInfo) error {
-	return nil
+	return h.connectErr
 }
 func (h *fakeDialSessionHost) NewStream(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+	if h.streamErr != nil {
+		return nil, h.streamErr
+	}
 	return h.stream, nil
 }
 
@@ -495,6 +500,51 @@ func TestDialSessionUsesActualExchangeStreamConn(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("DialSession outcome=%+v err=%v, want %q", outcome, err, tc.wantErr)
 			}
+			if !stream.reset || stream.closed {
+				t.Fatalf("invalid stream reset=%v closed=%v", stream.reset, stream.closed)
+			}
 		})
 	}
+}
+
+func TestDialSessionFailurePaths(t *testing.T) {
+	expected := mustPeer(t, testPeerID(t))
+	relayID := mustPeer(t, testPeerID(t))
+	relay, err := ParseRelayAddr("/ip4/127.0.0.1/tcp/12345/tls/sni/relay.example.com/ws/p2p/" + relayID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Run("connect fails", func(t *testing.T) {
+		h := &fakeDialSessionHost{net: fakeDialNetwork{}, connectErr: errors.New("dial failed")}
+		if _, err := DialSession(ctx, h, relay, expected, 128); err == nil || !strings.Contains(err.Error(), "connect remote via relay failed") {
+			t.Fatalf("DialSession err = %v", err)
+		}
+	})
+	t.Run("candidate count wrong", func(t *testing.T) {
+		h := &fakeDialSessionHost{net: fakeDialNetwork{}}
+		if _, err := DialSession(ctx, h, relay, expected, 128); err == nil || !strings.Contains(err.Error(), "unexpected relayed connection count") {
+			t.Fatalf("DialSession err = %v", err)
+		}
+	})
+	t.Run("open stream fails", func(t *testing.T) {
+		candidate := validDialConn(expected)
+		h := &fakeDialSessionHost{net: fakeDialNetwork{conns: []network.Conn{candidate}}, streamErr: errors.New("no stream")}
+		if _, err := DialSession(ctx, h, relay, expected, 128); err == nil || !strings.Contains(err.Error(), "open exchange stream failed") {
+			t.Fatalf("DialSession err = %v", err)
+		}
+	})
+	t.Run("exchange fails resets stream", func(t *testing.T) {
+		candidate := validDialConn(expected)
+		stream := &fakeSessionStream{netConn: candidate, failIO: true}
+		h := &fakeDialSessionHost{net: fakeDialNetwork{conns: []network.Conn{candidate}}, stream: stream}
+		if _, err := DialSession(ctx, h, relay, expected, 128); err == nil {
+			t.Fatal("DialSession accepted failed exchange")
+		}
+		if !stream.reset || !stream.deadlineSet || stream.closed {
+			t.Fatalf("failed exchange reset=%v deadline=%v closed=%v", stream.reset, stream.deadlineSet, stream.closed)
+		}
+	})
 }
