@@ -1,13 +1,13 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。本轮范围为 `p04-relay` 受限 Go 中继服务的实现自验；外部部署与真实双异网核验不在本轮。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，进行中）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测 | 未开始 |
+| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始） | 进行中 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
@@ -29,7 +29,7 @@
 | 复核三轮：公告拒绝保留用途域（`.onion`/`.alt` 及同类，保留 `.example` 占位，纯语法不外部解析；真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：配置错误信息不回显未知/重复字段名等用户输入（真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 已完成 |
-| 分机验收工具与反向代理实测 | 后续核验（p04-probe） | 未开始 |
+| 分机验收工具与反向代理实测 | 后续核验（p04-probe） | 进行中 |
 | 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
 
@@ -123,3 +123,26 @@
   - `cargo test --locked --all-features` 43 项通过（30+5+3+5、无跳过；`f3full-rust-bgty7cpb.log`）；`cargo fmt --check` exit 0（`f3full-rustfmt-q2rjtled.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`f3full-clippy-yg5g_i2h.log`）。
 - 独立黑盒：构建 `f3-build-6i0a2wn2.log`；`python3 /tmp/p04-lead.oBJofknR/lead-final-check.py /tmp/p04-relay-blackbox/cardmind-relay` PASS（含 `.onion`/`.alt`/`.localhost`/`.home.arpa` 主动非零拒绝、坏身份、HEAD 405、SIGTERM；`f3-leadfinal-ak0f2jd8.log`）；`lead-check.py` PASS（`f3-leadcheck-c9bl631h.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`f3-blackbox-qq1t4jrn.log`）。
 - 约束：不改写既有历史；只动原 scope；未改 CardMind、许可服务、旧 Rust/旧文档内容、主机配置、task.md 与 reviewer.md；未 push/部署/外测。
+
+
+## 9. p04-probe（分机验收工具与 WSS 反代实测）
+
+- 状态：进行中。
+- 绑定：支撑 CardMind `P0-4` 本地验收；P0-4 第 6 项真实跨网/外部中继仍为未开始/阻塞，不用本机回环等效结果替代；不修改 CardMind。
+- 范围：`cmd/relay-probe/`、`internal/probe/`、`integration/probe/`、`docs/go-relay-probe.md`、`docs/go-relay-plan.md`、`docs/go-relay-progress.md`、`README.md`、`.gitignore`、`go.mod`、`go.sum`。
+- 开始计划/进度：计划见 `docs/go-relay-plan.md` 第 7 节；进度随本文件与 `.pipeline/progress.md` 记录；开始文档单独提交。
+- 结构工具：`.pipeline/tools/` 并排 crapper `fdd0c01387e4211c74b23c2cdd11c06d90883838`、dryer `ad371d460854b937039410d2c3889a4da94a753a`、mutator `264dc965fa79b60942018143e7e323b517635a69`；Python 3.15，`.venv` 实体目录，`tree-sitter-language-pack<2`（1.29.0）；解析器缓存含 Go；工具源码/.venv/.metrics 不进提交。
+- 改动前结构基线（main@2db7b49，既有 `internal cmd`）：crapper `--threshold 10 internal cmd` exit 0，最差 8.064（`parseJSONObject`；日志 `p04-base-crap-bl5voi8s.log`）；dryer `--threshold 0.8 internal cmd` exit 0，无重复候选（日志 `p04-base-dry-b5bk6qbn.log`）；既有 mutator 基线见前文 p04-relay 记录（250/250，100%，零存活零未覆盖），本轮新包基线在测试转绿后记录。
+- 条目状态：
+  - 开始计划与进度文档单独提交：已完成（进行中状态落盘）。
+  - 验收标准 1（keygen 身份生成与严格路径/不覆盖/不泄密钥/互载）：未开始。
+  - 验收标准 2（listen/dial 参数契约、WSS multiaddr 校验、TLS/CA/SNI、退出码 2 与运行失败非零）：未开始。
+  - 验收标准 3（真实独立进程服务 + 本机 TLS 终止精确 `/` Upgrade 反代 + listen 预留/voucher/公告/ready/timeout）：未开始。
+  - 验收标准 4（dial 仅 `/p2p-circuit` 受限连接、双向不同长度随机合成负载逐字节比较与 A 回显确认、JSON、指标、无落盘、进程回收）：未开始。
+  - 验收标准 5（中继未启动/断开、未预留/错误目标、非白名单、证书错误、不完整/分歧回显、确认超时、无偷偷直连；旧 Go/Rust 回归）：未开始。
+  - 文档：`docs/go-relay-probe.md`、README 索引、plan/progress 状态：未开始。
+  - 结构判据基线与改后数值、mutator 0 存活 0 未覆盖：未开始。
+  - 全量门禁（Go/Rust/结构/独立黑盒/lead-wss.py/git status 干净/清理 .metrics 与进程）：未开始。
+  - 完成进度最后单独提交与 `.pipeline/executor.md`：未开始。
+- 红绿链：随各条目实现补记提交号与证据日志路径。
+- 边界：本机 TLS 终止 + 精确 `/` Upgrade 反代只是等效场景，不代表真实 nginx、真实双异网或生产验证；占位域名仅 `relay.example.com` 等；不写真实域名；不 push/部署/外测。
