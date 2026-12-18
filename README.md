@@ -1,5 +1,7 @@
 # cardmind-relay
 
+> **实现状态说明（Go 新版与旧版 Rust 并存）**：仓库保留旧版 Rust iroh-relay 实现（本文其余旧说明、`cargo` 命令、`config/*.toml`、`deploy/`、`Dockerfile`、`docs/protocol.md`、`docs/self-host.md` **仅适用于旧版 Rust 实现**，均按原样保留，不代表 Go 新版行为）。新版 Go 受限 libp2p Circuit Relay v2 服务入口为 `go build -o <临时文件> ./cmd/cardmind-relay`，当前现状、配置、边界见 [`docs/go-relay.md`](docs/go-relay.md)；三轮计划与进度见 [`docs/go-relay-plan.md`](docs/go-relay-plan.md) 与 [`docs/go-relay-progress.md`](docs/go-relay-progress.md)。Go 新版目前仅完成本机回环实现自验，尚未部署，真实双异网未验证。
+
 Pure forwarding relay for [CardMind](https://github.com/alexcdever) E2EE sync,
 built on [iroh-relay](https://github.com/n0-computer/iroh) 1.4.x.
 
@@ -32,7 +34,7 @@ official deployment adds:
   hot-reloading manual certificates, ACME support, per-connection metadata
   logging (redacted), and the optional session-token auth middleware.
 
-## Quick start
+## Quick start（仅旧版 Rust 实现）
 
 ```bash
 cargo install --git https://github.com/alexcdever/cardmind-relay
@@ -46,7 +48,7 @@ cardmind-relay --config relay.toml           # run
 Production deployment with TLS: **[docs/self-host.md](docs/self-host.md)**
 (binary/systemd and Docker paths, certbot integration, verification steps).
 
-## Connecting from CardMind
+## Connecting from CardMind（仅旧版 Rust 协议；Go 新版见 docs/go-relay.md）
 
 Point the client at your relay URL (custom relay mode):
 
@@ -64,7 +66,7 @@ presents the session token as a standard `Authorization: Bearer` header on
 the relay handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 [docs/protocol.md](docs/protocol.md) for the full token flow.
 
-## Deployment modes
+## Deployment modes（仅旧版 Rust 实现）
 
 | mode | config | use case |
 |---|---|---|
@@ -72,7 +74,7 @@ the relay handshake (`RelayConfig::with_auth_token` in iroh ≥ 1.4). See
 | enforced | `[auth]` + `auth_service_url` | official CardMind relay (license verification) |
 | mock | `[auth]` without `auth_service_url` | local development only — never expose publicly |
 
-## Configuration reference
+## Configuration reference（仅旧版 Rust 配置；Go 新版严格 JSON 配置见 docs/go-relay.md）
 
 All fields validated at startup; invalid combinations are fatal errors with
 explicit messages. Unknown fields are rejected.
@@ -124,14 +126,14 @@ In enforced mode `project_id`, `session_signing_key` and
 optional and nothing is verified. `POST /session` is started on
 `session_endpoint_port` whenever `[auth]` is present — mock mode included.
 
-## Deployment artifacts
+## Deployment artifacts（仅旧版 Rust 实现）
 
 - [`Dockerfile`](Dockerfile) — multi-stage build, unprivileged runtime user
 - [`docker-compose.yml`](docker-compose.yml) — example with certbot cert mounts
 - [`deploy/cardmind-relay.service`](deploy/cardmind-relay.service) — hardened
   systemd unit (CAP_NET_BIND_SERVICE, no root, read-only everything)
 
-## Development
+## Development（仅旧版 Rust 实现；Go 新版构建与测试见 docs/go-relay.md 与 docs/go-relay-plan.md）
 
 ```bash
 cargo test          # unit + integration + end-to-end tests
