@@ -123,7 +123,7 @@ func TestKeygenRejectsUnsafePathDirectoryAndExtraArgs(t *testing.T) {
 		}
 	})
 	t.Run("dirty path", func(t *testing.T) {
-		res := runCLI(t, bin, "keygen", "-key", filepath.Join(base, ".", "dirty.key"))
+		res := runCLI(t, bin, "keygen", "-key", base+string(filepath.Separator)+"."+string(filepath.Separator)+"dirty.key")
 		if res.code != 2 {
 			t.Fatalf("exit = %d, want 2; stderr=%q", res.code, res.stderr)
 		}
