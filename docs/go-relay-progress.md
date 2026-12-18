@@ -1,13 +1,13 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，已完成；含返修轮，仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，复开返修二进行中；仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮） | 已完成 |
+| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二进行中） | 进行中 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
@@ -179,3 +179,14 @@
   - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（身份、重启、DNS、白名单、HTTP、SIGTERM，全部 reaped；`p04r-full-leadfinal-teduyjj_.log`）。
   - `/tmp/p04-relay-blackbox`：直接从模块目录运行 `go run . <service>` 得到 `BLACKBOX PASS ALL`（`p04r-full-blackbox-rw33wweu.log`）；先前直接 `go run /tmp/p04-relay-blackbox` 被 Go 以 outside main module 拒绝（命令路径形态限制，非测试失败，`p04r-full-blackbox-n8i2_94a.log`）。
 - 清理与约束：`.metrics/`、工作树 `target/` 与临时二进制目录已清理；保留 `.pipeline/tools/` 与主树共享 `target` 构建缓存；无残留子进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。最后完成进度单独提交后工作区干净。
+
+## 11. p04-probe 复开返修轮二（进行中）
+
+- 状态：进行中。`task.md` 任务描述不变，验收标准不放宽；只修复独立复验 `probe-review2` 的两项阻断（交换流实际连接的 `ConnState` 来源与公开 DNS 参数测试隔离）。
+- 续干起点：分支 `p04-probe`，HEAD `4ae7588`，工作区干净；旧 `executor.md`/`reviewer.md` 已清理；计划见 `docs/go-relay-plan.md` 第 7.7 节。
+- 开始提交：计划重开 `75c5c74`；进度重开由本文件本次单独提交记录。
+- 改动前结构基线（`4ae7588` 代码树，作用域 `cmd/relay-probe internal/probe`，全部 `GOPROXY=off`、180 秒硬超时、sandbox 限回环）：
+  - crapper `--threshold 9.99 cmd/relay-probe internal/probe` exit 0，`.metrics/crap.edn` 核查最差 8.1042（`dialReceiveAndEcho` CC8 覆盖率 88.2353%，严格 < 10；日志 `p04r2-base-crap-6myx7sed.log`）。
+  - dryer `--threshold 0.8 cmd/relay-probe internal/probe` exit 0，`No duplicate candidates found.`（`p04r2-base-dry-xpqg4cue.log`）。
+  - mutator `--no-coverage --mutate-all` 逐文件全目标：session 47/47、watch 7/7、args 46/46、exchange 70/70、execute 25/25、gater 53/53、host 4/4、main 26/26、output 1/1、relayaddr 88/88、reservation 73/73、tls 2/2、env 0；合计 442 sites，442 杀死、0 存活、0 未覆盖（`p04r2-base-mut-*.log`）。
+- 待完成：旧公开 DNS 用例风险证据与隔离；session.go 实际交换流连接校验红/绿/补测/重构及文档更新；结构判据改后全量重测；全量 Go/Rust 门禁与 sandbox 无外联证据；lead 脚本与黑盒自验；清理、scope 检查与完成进度单独提交。
