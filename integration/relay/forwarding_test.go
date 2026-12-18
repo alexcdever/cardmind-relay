@@ -278,11 +278,13 @@ func TestRelayOnlyEncryptedBidirectionalTransferAndMetrics(t *testing.T) {
 	}
 	after := parseMetricsText(t, body)
 	allowedChanges := map[string]bool{
-		"cardmind_relay_reservations_total":          true,
-		"cardmind_relay_reservations_active":         true,
-		"cardmind_relay_forwarded_connections_total": true,
-		"cardmind_relay_forwarded_circuits_active":   true,
-		"cardmind_relay_forwarded_bytes_total":       true,
+		"cardmind_relay_reservations_total":                          true,
+		"cardmind_relay_reservations_active":                         true,
+		"cardmind_relay_forwarded_connections_total":                 true,
+		"cardmind_relay_forwarded_circuits_active":                   true,
+		"cardmind_relay_forwarded_bytes_total":                       true,
+		"cardmind_relay_forwarded_bytes_source_to_destination_total": true,
+		"cardmind_relay_forwarded_bytes_destination_to_source_total": true,
 	}
 	for key, beforeVal := range before {
 		afterVal := after[key]

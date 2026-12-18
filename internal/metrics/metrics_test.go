@@ -43,22 +43,24 @@ func TestMetricsRenderAndUpdates(t *testing.T) {
 	}
 	values := parseLines(t, m.Render(limits))
 	wantInitial := map[string]int64{
-		"cardmind_relay_active":                               0,
-		"cardmind_relay_reservations_total":                   0,
-		"cardmind_relay_reservations_rejected_total":          0,
-		"cardmind_relay_reservations_active":                  0,
-		"cardmind_relay_forwarded_connections_total":          0,
-		"cardmind_relay_forwarded_connections_rejected_total": 0,
-		"cardmind_relay_forwarded_circuits_active":            0,
-		"cardmind_relay_forwarded_bytes_total":                0,
-		"cardmind_relay_limit_reservations":                   11,
-		"cardmind_relay_limit_circuits_per_peer":              12,
-		"cardmind_relay_limit_circuit_duration_seconds":       13,
-		"cardmind_relay_limit_circuit_bytes":                  14,
-		"cardmind_relay_limit_buffer_size":                    512,
-		"cardmind_relay_limit_max_streams":                    16,
-		"cardmind_relay_limit_max_connections":                17,
-		"cardmind_relay_limit_max_memory_bytes":               18,
+		"cardmind_relay_active":                                      0,
+		"cardmind_relay_reservations_total":                          0,
+		"cardmind_relay_reservations_rejected_total":                 0,
+		"cardmind_relay_reservations_active":                         0,
+		"cardmind_relay_forwarded_connections_total":                 0,
+		"cardmind_relay_forwarded_connections_rejected_total":        0,
+		"cardmind_relay_forwarded_circuits_active":                   0,
+		"cardmind_relay_forwarded_bytes_total":                       0,
+		"cardmind_relay_forwarded_bytes_source_to_destination_total": 0,
+		"cardmind_relay_forwarded_bytes_destination_to_source_total": 0,
+		"cardmind_relay_limit_reservations":                          11,
+		"cardmind_relay_limit_circuits_per_peer":                     12,
+		"cardmind_relay_limit_circuit_duration_seconds":              13,
+		"cardmind_relay_limit_circuit_bytes":                         14,
+		"cardmind_relay_limit_buffer_size":                           512,
+		"cardmind_relay_limit_max_streams":                           16,
+		"cardmind_relay_limit_max_connections":                       17,
+		"cardmind_relay_limit_max_memory_bytes":                      18,
 	}
 	if len(values) != len(wantInitial) {
 		t.Fatalf("metric lines = %d, want %d: %v", len(values), len(wantInitial), values)
@@ -96,15 +98,19 @@ func TestMetricsRenderAndUpdates(t *testing.T) {
 	m.ConnectionRejected()
 	m.BytesTransferred(130)
 	m.BytesTransferred(7)
+	m.BytesTransferredSourceToDestination(20)
+	m.BytesTransferredDestinationToSource(30)
 	values = parseLines(t, m.Render(limits))
 	expects := map[string]int64{
-		"cardmind_relay_reservations_total":                   2,
-		"cardmind_relay_reservations_rejected_total":          1,
-		"cardmind_relay_reservations_active":                  0,
-		"cardmind_relay_forwarded_connections_total":          1,
-		"cardmind_relay_forwarded_connections_rejected_total": 1,
-		"cardmind_relay_forwarded_circuits_active":            0,
-		"cardmind_relay_forwarded_bytes_total":                137,
+		"cardmind_relay_reservations_total":                          2,
+		"cardmind_relay_reservations_rejected_total":                 1,
+		"cardmind_relay_reservations_active":                         0,
+		"cardmind_relay_forwarded_connections_total":                 1,
+		"cardmind_relay_forwarded_connections_rejected_total":        1,
+		"cardmind_relay_forwarded_circuits_active":                   0,
+		"cardmind_relay_forwarded_bytes_total":                       137,
+		"cardmind_relay_forwarded_bytes_source_to_destination_total": 20,
+		"cardmind_relay_forwarded_bytes_destination_to_source_total": 30,
 	}
 	for key, want := range expects {
 		if values[key] != want {

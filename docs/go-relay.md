@@ -33,11 +33,11 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 管理 HTTP 监听只绑定配置的回环地址，仅提供两个 GET 端点，其余路径 404、非 GET 405；WebSocket 监听端口不能读取管理端点。
 
 - `GET /healthz`：200，JSON `{"status":"ok","peer_id":"<公开 PeerID>"}`。
-- `GET /metrics`：200，纯文本指标，区分预留、转发连接与字节，并暴露当前资源上限：`cardmind_relay_active`、`cardmind_relay_reservations_total`、`cardmind_relay_reservations_rejected_total`、`cardmind_relay_reservations_active`、`cardmind_relay_forwarded_connections_total`、`cardmind_relay_forwarded_connections_rejected_total`、`cardmind_relay_forwarded_circuits_active`、`cardmind_relay_forwarded_bytes_total` 以及 `cardmind_relay_limit_*` 上限值。
+- `GET /metrics`：200，纯文本指标，区分预留、转发连接与字节，并暴露当前资源上限：`cardmind_relay_active`、`cardmind_relay_reservations_total`、`cardmind_relay_reservations_rejected_total`、`cardmind_relay_reservations_active`、`cardmind_relay_forwarded_connections_total`、`cardmind_relay_forwarded_connections_rejected_total`、`cardmind_relay_forwarded_circuits_active`、`cardmind_relay_forwarded_bytes_total`（合计）、`cardmind_relay_forwarded_bytes_source_to_destination_total` 与 `cardmind_relay_forwarded_bytes_destination_to_source_total`（两方向分别计数，之和与合计一致）以及 `cardmind_relay_limit_*` 上限值。
 
 ## 中继行为与许可边界
 
-- 服务 host 只监听配置的回环 WebSocket 地址，安全层只启用 Noise；不启用其他传输、发现、自动中继或 NAT 穿透。
+- 服务 host 只监听配置的回环 WebSocket 地址，安全层只启用 Noise；不启用其他传输、发现、自动中继或 NAT 穿透；显式安装拒绝一切主动外拨的 ConnectionGater（拒绝 `InterceptPeerDial`、`InterceptAddrDial` 与出站 `InterceptSecured`，入站连接放行），阻断默认 AutoNAT 客户端等一切主动外拨，只接受入站连接并在既有连接上转发。
 - 预留公告仅来自配置的 `announce` 地址（由 `AddrsFactory` 与预留地址过滤共同约束），回包中只包含 `<announce>/p2p/<relay PeerID>`，不泄露回环或 IP 地址。
 - 预留 voucher 由中继身份签名，包含 Relay PeerID、预留 PeerID 与到期时间；回包限额与配置的 `circuit_duration_seconds`、`circuit_bytes` 一致。
 - 许可按 `allowed_peers` 显式 PeerID 白名单判定，不基于来源 IP 或代理 IP；非白名单 Peer 的预留、非白名单源/目标拨号、未预留目标与非法目标均被拒绝，不允许任意代理或绕路。

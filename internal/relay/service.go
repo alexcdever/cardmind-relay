@@ -56,13 +56,14 @@ func (s *Service) Start() error {
 		libp2p.Ping(false),
 		libp2p.DisableMetrics(),
 		libp2p.ResourceManager(rm),
+		libp2p.ConnectionGater(newOutboundBlockingGater()),
 	)
 	if err != nil {
 		_ = rm.Close()
 		return fmt.Errorf("start libp2p host: %w", err)
 	}
 	s.host = h
-	r, err := relayv2.New(h, s.relayOptions()...)
+	r, err := relayv2.New(newDirectionalHost(h, s.metrics), s.relayOptions()...)
 	if err != nil {
 		_ = s.host.Close()
 		s.host = nil
