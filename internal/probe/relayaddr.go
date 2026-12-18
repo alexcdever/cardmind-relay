@@ -149,7 +149,8 @@ func validateLoopbackHost(addr ma.Multiaddr, code int) error {
 		return nil
 	}
 	value, err := addr.ValueForProtocol(ma.P_IP6)
-	if err != nil || !net.ParseIP(value).Equal(net.IPv6loopback) {
+	ip := net.ParseIP(value)
+	if err != nil || ip == nil || !ip.Equal(net.IPv6loopback) {
 		return errors.New("relay loopback form must use ::1")
 	}
 	return nil
