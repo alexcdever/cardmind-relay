@@ -203,3 +203,8 @@ CardMind 现有 `p04node` 是 TCP-only、可直连、带 mDNS 的本地验收节
 - **已验证（本机）**：`go test` 真实独立服务进程 + 本机独立 TLS 终止精确 `/` Upgrade 反代 + 真实独立 `relay-probe listen/dial` 进程；真实 WebSocket+Noise `/p2p-circuit` 受限双向交换、JSON 字段、服务指标差分、无落盘/日志泄漏；拒绝路径（中继未启动/断开、未预留/错误目标、非白名单第三身份、错误 CA/SNI/证书、分歧回显/截断/确认超时、参数冲突不连接）；旧 Go 服务与旧 Rust 全量测试；结构判据（crapper < 10、dryer 无重复、mutator 0 存活 0 未覆盖）；独立 `/tmp` WSS 驱动。
 - **测试网络边界**：自动化测试仅访问回环地址与临时端口；公网 DNS 形态只做参数语法/配置解析校验，参数用例在身份加载阶段即失败，不进入连接或 DNS resolver；全量 Go 测试在仅允许 localhost 出站的 sandbox 下复核通过。
 - **未做/不声称**：真实 nginx 或生产反代配置；真实双异网/跨 NAT/公网 DNS 与真实系统 CA 签发证书；真实公网 WSS 443 部署与可达性；长期运行与断网重连恢复；CardMind P0-4 第 6 项外部跨网验证仍未开始。所有域名仅为 `relay.example.com` 占位。
+
+## 10. 发布包与运维交接（p04-release）
+
+- 受限离线发布包入口为仓库根 `scripts/package-release.sh`（默认占位域名 `relay.example.com`，可选 `--domain <fqdn>`）；包内包含本文件、探针二进制与运维交接文档；完整安装、nginx 增量、两机命令、指标判读与回滚步骤见 `docs/go-relay-deploy.md`。
+- 发布包只做脚本真实执行（占位域名）、模板静态断言、解包配置的本机同源服务/探针实测与本机等效反代测试；真实 nginx 未验证，本仓库未在真实 nginx 或生产主机上运行 `nginx -t`，真实双异网/公网部署未验证、未部署，外部核验仍未开始。`-ca` 仅本机测试用，生产使用系统 CA；两机只交换公开 PeerID。
