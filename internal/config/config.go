@@ -523,17 +523,17 @@ func parseLimits(obj map[string]any, base Limits) (Limits, error) {
 
 func defaultLimitValues(base Limits) map[string]int64 {
 	return map[string]int64{
-		"reservation_ttl_seconds": int64(base.ReservationTTL / time.Second),
-		"max_reservations": int64(base.MaxReservations),
+		"reservation_ttl_seconds":   int64(base.ReservationTTL / time.Second),
+		"max_reservations":          int64(base.MaxReservations),
 		"max_reservations_per_peer": int64(base.MaxReservationsPerPeer),
-		"max_reservations_per_ip": int64(base.MaxReservationsPerIP),
-		"max_circuits_per_peer": int64(base.MaxCircuitsPerPeer),
-		"circuit_duration_seconds": int64(base.CircuitDuration / time.Second),
-		"circuit_bytes": base.CircuitBytes,
-		"buffer_size": int64(base.BufferSize),
-		"max_streams": int64(base.MaxStreams),
-		"max_connections": int64(base.MaxConnections),
-		"max_memory_bytes": base.MaxMemoryBytes,
+		"max_reservations_per_ip":   int64(base.MaxReservationsPerIP),
+		"max_circuits_per_peer":     int64(base.MaxCircuitsPerPeer),
+		"circuit_duration_seconds":  int64(base.CircuitDuration / time.Second),
+		"circuit_bytes":             base.CircuitBytes,
+		"buffer_size":               int64(base.BufferSize),
+		"max_streams":               int64(base.MaxStreams),
+		"max_connections":           int64(base.MaxConnections),
+		"max_memory_bytes":          base.MaxMemoryBytes,
 	}
 }
 

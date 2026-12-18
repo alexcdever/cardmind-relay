@@ -152,8 +152,8 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		keys [][]byte
+		name  string
+		keys  [][]byte
 		setup func(t *testing.T, dir string) string
 	}{
 		{

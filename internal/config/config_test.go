@@ -114,12 +114,12 @@ func TestLoadPartialLimitsAndIPv6Loopback(t *testing.T) {
 	m := baseConfig(t)
 	m["listen"] = "/ip6/::1/tcp/4002/ws"
 	m["limits"] = map[string]any{
-		"max_reservations":       3,
-		"max_circuits_per_peer":  1,
+		"max_reservations":         3,
+		"max_circuits_per_peer":    1,
 		"circuit_duration_seconds": 2,
-		"circuit_bytes":          4096,
-		"buffer_size":            512,
-		"reservation_ttl_seconds": 45,
+		"circuit_bytes":            4096,
+		"buffer_size":              512,
+		"reservation_ttl_seconds":  45,
 	}
 	p := writeJSON(t, dir, m)
 	cfg, err := Load(p)
@@ -241,8 +241,8 @@ func TestLoadRejectsIllegalAddresses(t *testing.T) {
 
 func TestLoadRejectsInvalidLimits(t *testing.T) {
 	badValues := map[string]any{
-		"reservation_ttl_seconds": 0,
-		"max_reservations":        0,
+		"reservation_ttl_seconds":   0,
+		"max_reservations":          0,
 		"max_reservations_per_peer": -1,
 		"max_reservations_per_ip":   0,
 		"max_circuits_per_peer":     0,
@@ -263,12 +263,12 @@ func TestLoadRejectsInvalidLimits(t *testing.T) {
 		})
 	}
 	tooLarge := map[string]map[string]any{
-		"max_reservations":        {"max_reservations": 100000},
-		"max_circuits_per_peer":   {"max_circuits_per_peer": 10000},
+		"max_reservations":         {"max_reservations": 100000},
+		"max_circuits_per_peer":    {"max_circuits_per_peer": 10000},
 		"circuit_duration_seconds": {"circuit_duration_seconds": 100000000},
-		"circuit_bytes":           {"circuit_bytes": 1 << 40},
-		"buffer_size":             {"buffer_size": 1 << 20},
-		"max_memory_bytes":        {"max_memory_bytes": 1 << 50},
+		"circuit_bytes":            {"circuit_bytes": 1 << 40},
+		"buffer_size":              {"buffer_size": 1 << 20},
+		"max_memory_bytes":         {"max_memory_bytes": 1 << 50},
 	}
 	for name, limit := range tooLarge {
 		t.Run(name+" too large", func(t *testing.T) {
