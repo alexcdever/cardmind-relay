@@ -424,7 +424,7 @@ func isAllDigits(s string) bool {
 
 func isPrivateTLD(tld string) bool {
 	switch tld {
-	case "localhost", "local", "test", "invalid", "arpa", "internal":
+	case "localhost", "local", "test", "invalid", "arpa", "internal", "onion", "alt":
 		return true
 	default:
 		return false
