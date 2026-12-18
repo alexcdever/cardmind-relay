@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -166,14 +168,40 @@ func readIdentityFile(keyPath string) ([]byte, error) {
 	return data, nil
 }
 
+var errInvalidIdentity = errors.New("identity content is not a valid Ed25519 key")
+
 func parseIdentity(data []byte) (Identity, error) {
 	priv, err := crypto.UnmarshalPrivateKey(data)
 	if err != nil || priv.Type() != crypto.Ed25519 {
-		return Identity{}, errors.New("identity content is not a valid Ed25519 key")
+		return Identity{}, errInvalidIdentity
+	}
+	if err := validateEd25519Material(data, priv); err != nil {
+		return Identity{}, err
 	}
 	id, err := peer.IDFromPublicKey(priv.GetPublic())
 	if err != nil {
 		return Identity{}, fmt.Errorf("derive peer ID: %w", err)
 	}
 	return Identity{Key: priv, ID: id}, nil
+}
+
+func validateEd25519Material(data []byte, priv crypto.PrivKey) error {
+	canonical, err := crypto.MarshalPrivateKey(priv)
+	if err != nil || !bytes.Equal(canonical, data) {
+		return errInvalidIdentity
+	}
+	raw, err := priv.Raw()
+	if err != nil || len(raw) != ed25519.PrivateKeySize {
+		return errInvalidIdentity
+	}
+	derived := ed25519.NewKeyFromSeed(raw[:ed25519.SeedSize])
+	publicBytes := derived[ed25519.SeedSize:]
+	if !bytes.Equal(raw[ed25519.SeedSize:], publicBytes) {
+		return errInvalidIdentity
+	}
+	embeddedPublic, err := priv.GetPublic().Raw()
+	if err != nil || !bytes.Equal(embeddedPublic, publicBytes) {
+		return errInvalidIdentity
+	}
+	return nil
 }
