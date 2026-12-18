@@ -40,6 +40,13 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"scripts/package-release.sh",
 		"--domain",
 		"relay.example.com",
+		"OpenClaw",
+		"备份",
+		"回滚",
+		"白名单撤销",
+		"只交换公开 PeerID",
+		"先 listen",
+		"后 dial",
 		"go mod verify",
 		"-mod=readonly",
 		"CGO_ENABLED=0",
@@ -203,7 +210,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"User", "Group", "ExecStart", "MemoryHigh", "MemoryMax", "LimitCORE",
 		"LimitNOFILE", "TasksMax", "KillSignal", "TimeoutStopSec", "Restart",
 		"RestartSec", "NoNewPrivileges", "ProtectSystem", "PrivateTmp", "UMask",
-		"CapabilityBoundingSet",
+		"CapabilityBoundingSet", "ReadOnlyPaths",
 	} {
 		value := requireSingleUnitValue(t, unit, key)
 		if value == "" {
