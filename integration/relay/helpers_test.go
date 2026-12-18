@@ -125,12 +125,14 @@ func (s *lineStream) String() string {
 }
 
 type serveProc struct {
-	cmd    *exec.Cmd
-	lines  chan string
-	stdout *lineStream
-	stderr *lineStream
-	done   chan error
-	once   sync.Once
+	cmd     *exec.Cmd
+	lines   chan string
+	stdout  *lineStream
+	stderr  *lineStream
+	done    chan error
+	once    sync.Once
+	workDir string
+	tmpDir  string
 }
 
 func startServe(t *testing.T, bin, configPath string) *serveProc {
@@ -141,7 +143,11 @@ func startServe(t *testing.T, bin, configPath string) *serveProc {
 		stderr: &lineStream{},
 		done:   make(chan error, 1),
 	}
+	p.workDir = t.TempDir()
+	p.tmpDir = t.TempDir()
 	p.cmd = exec.Command(bin, "serve", "-config", configPath)
+	p.cmd.Dir = p.workDir
+	p.cmd.Env = append(os.Environ(), "TMPDIR="+p.tmpDir)
 	pr, pw := io.Pipe()
 	p.cmd.Stdout = pw
 	p.cmd.Stderr = p.stderr
