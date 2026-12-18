@@ -555,3 +555,17 @@ func TestAnnounceValidationDoesNotResolveDNS(t *testing.T) {
 		t.Fatalf("syntactic public DNS name required external resolution: %v", err)
 	}
 }
+
+func TestDNSHostValidationHelpers(t *testing.T) {
+	if isAllDigits("") || !isAllDigits("0") || !isAllDigits("9") || !isAllDigits("0123456789") || isAllDigits("1a") || isAllDigits("a1") {
+		t.Fatal("isAllDigits predicate boundary mismatch")
+	}
+	if !invalidTLD("9") || !invalidTLD("local") || invalidTLD("example") {
+		t.Fatal("invalidTLD predicate boundary mismatch")
+	}
+	m := baseConfig(t)
+	m["announce"] = "/dns/relay.9/tcp/443/tls/ws"
+	if _, err := Load(writeJSON(t, configDir(t), m)); err == nil {
+		t.Fatal("numeric final label 9 accepted")
+	}
+}
