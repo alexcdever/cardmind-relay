@@ -69,6 +69,36 @@ func TestValidateExchangeConn(t *testing.T) {
 	_ = peer.ID("")
 }
 
+type fakeDialNetwork struct {
+	network.Network
+	conns []network.Conn
+}
+
+func (n fakeDialNetwork) ConnsToPeer(peer.ID) []network.Conn { return n.conns }
+
+type fakeDialHost struct {
+	host.Host
+	net network.Network
+}
+
+func (h fakeDialHost) Network() network.Network { return h.net }
+
+func TestValidateDialConnectionErrors(t *testing.T) {
+	expected := mustPeer(t, testPeerID(t))
+	t.Run("unexpected connection count", func(t *testing.T) {
+		h := fakeDialHost{net: fakeDialNetwork{}}
+		if _, _, _, err := validateDialConnection(h, expected); err == nil || !strings.Contains(err.Error(), "unexpected relayed connection count") {
+			t.Fatalf("validateDialConnection count err = %v", err)
+		}
+	})
+	t.Run("invalid connection state", func(t *testing.T) {
+		h := fakeDialHost{net: fakeDialNetwork{conns: []network.Conn{fakeBadConn{}}}}
+		if _, _, _, err := validateDialConnection(h, expected); err == nil || !strings.Contains(err.Error(), "remote peer mismatch") {
+			t.Fatalf("validateDialConnection state err = %v", err)
+		}
+	})
+}
+
 type fakeSessionStream struct {
 	network.Stream
 	conn          net.Conn
