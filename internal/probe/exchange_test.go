@@ -160,6 +160,36 @@ func TestPayloadGenerationAndValidation(t *testing.T) {
 	}
 }
 
+func TestReadExpectedFrameAndControlErrors(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeFrame(&buf, frameEchoB, []byte("full")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readExpectedFrame(bytes.NewReader(buf.Bytes()), frameAData, "expected a-data"); err == nil || !strings.Contains(err.Error(), "expected a-data") {
+		t.Fatalf("wrong type error = %v", err)
+	}
+	if _, err := readExpectedFrame(bytes.NewReader(nil), frameAData, "expected eof"); err == nil || !strings.Contains(err.Error(), "expected eof") {
+		t.Fatalf("eof error = %v", err)
+	}
+	buf.Reset()
+	if err := writeFrame(&buf, frameConfirmed, []byte(confirmedMagic)); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkControlFrame(bytes.NewReader(buf.Bytes()), frameConfirmed, confirmedMagic, "missing"); err != nil {
+		t.Fatalf("checkControlFrame valid: %v", err)
+	}
+	if err := checkControlFrame(bytes.NewReader(nil), frameDone, doneMagic, "done frame missing"); err == nil || !strings.Contains(err.Error(), "done frame missing") {
+		t.Fatalf("checkControlFrame missing = %v", err)
+	}
+	buf.Reset()
+	if err := writeFrame(&buf, frameDone, []byte("WRONG")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkControlFrame(bytes.NewReader(buf.Bytes()), frameDone, doneMagic, "missing"); err == nil || !strings.Contains(err.Error(), "control frame invalid") {
+		t.Fatalf("checkControlFrame wrong magic = %v", err)
+	}
+}
+
 func TestVerifiedControlFrame(t *testing.T) {
 	payload := makeVerified(2048, 2185)
 	nB, nA, err := parseVerified(payload)

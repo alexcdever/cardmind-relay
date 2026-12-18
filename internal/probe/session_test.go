@@ -71,19 +71,23 @@ func TestValidateExchangeConn(t *testing.T) {
 
 type fakeSessionStream struct {
 	network.Stream
-	conn        net.Conn
-	reader      io.Reader
-	writer      io.Writer
-	netConn     network.Conn
-	reset       bool
-	closed      bool
-	deadlineSet bool
-	failIO      bool
+	conn          net.Conn
+	reader        io.Reader
+	writer        io.Writer
+	netConn       network.Conn
+	reset         bool
+	closed        bool
+	deadlineSet   bool
+	failIO        bool
+	closeWriteErr error
 }
 
 func (s *fakeSessionStream) Conn() network.Conn { return s.netConn }
 
 func (s *fakeSessionStream) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, errors.New("zero-length read")
+	}
 	if s.failIO {
 		return 0, errors.New("read failed")
 	}
@@ -112,6 +116,9 @@ func (s *fakeSessionStream) SetDeadline(t time.Time) error {
 }
 
 func (s *fakeSessionStream) CloseWrite() error {
+	if s.closeWriteErr != nil {
+		return s.closeWriteErr
+	}
 	if s.conn != nil {
 		if cw, ok := s.conn.(interface{ CloseWrite() error }); ok {
 			return cw.CloseWrite()
@@ -148,6 +155,99 @@ func (h *fakeSessionHost) NewStream(context.Context, peer.ID, ...protocol.ID) (n
 		return nil, h.err
 	}
 	return h.stream, nil
+}
+
+type stepReader struct {
+	steps []struct {
+		data string
+		err  error
+	}
+	idx int
+}
+
+func (r *stepReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, errors.New("zero buffer")
+	}
+	if r.idx >= len(r.steps) {
+		return 0, io.EOF
+	}
+	st := r.steps[r.idx]
+	r.idx++
+	if st.err != nil {
+		return 0, st.err
+	}
+	n := copy(p, st.data)
+	return n, nil
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+func TestFinishStreamHelpers(t *testing.T) {
+	t.Run("listener clean eof after zero progress", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{data: ""}}}}
+		if err := finishListenerStream(stream); err != nil {
+			t.Fatalf("finishListenerStream: %v", err)
+		}
+	})
+	t.Run("listener trailing data", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{data: "x"}}}}
+		if err := finishListenerStream(stream); err == nil || !strings.Contains(err.Error(), "trailing data") {
+			t.Fatalf("listener trailing err = %v", err)
+		}
+	})
+	t.Run("listener non eof error", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{err: errors.New("reset")}}}}
+		if err := finishListenerStream(stream); err == nil || !strings.Contains(err.Error(), "cleanly") {
+			t.Fatalf("listener error = %v", err)
+		}
+	})
+	t.Run("dialer clean close after eof", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{data: ""}, {err: io.EOF}}}}
+		if err := finishDialStream(stream); err != nil {
+			t.Fatalf("finishDialStream: %v", err)
+		}
+	})
+	t.Run("dialer close write failure", func(t *testing.T) {
+		stream := &fakeSessionStream{closeWriteErr: errors.New("close failed")}
+		if err := finishDialStream(stream); err == nil || !strings.Contains(err.Error(), "close write") {
+			t.Fatalf("close write err = %v", err)
+		}
+	})
+	t.Run("dialer timeout error", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{err: timeoutErr{}}}}}
+		if err := finishDialStream(stream); err == nil || !strings.Contains(err.Error(), "did not close") {
+			t.Fatalf("timeout err = %v", err)
+		}
+	})
+	t.Run("dialer trailing data", func(t *testing.T) {
+		stream := &fakeSessionStream{reader: &stepReader{steps: []struct {
+			data string
+			err  error
+		}{{data: "x"}}}}
+		if err := finishDialStream(stream); err == nil || !strings.Contains(err.Error(), "trailing data") {
+			t.Fatalf("trailing err = %v", err)
+		}
+	})
 }
 
 func TestDialExchangeStreamSuccessAndErrors(t *testing.T) {
