@@ -12,6 +12,7 @@ import (
 
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/alexcdever/cardmind-relay/internal/probe"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -180,10 +181,36 @@ func runProbe(role string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, role+": connect relay:", err)
 		return 1
 	}
-	_ = stdout
-	_ = validated.peerID
+	if role == "listen" {
+		return runListen(ctx, stdout, stderr, h, validated)
+	}
 	_ = validated.bytesLen
-	fmt.Fprintln(stderr, role+": connection path not implemented")
+	fmt.Fprintln(stderr, "dial: connection path not implemented")
+	return 1
+}
+
+func runListen(ctx context.Context, stdout, stderr io.Writer, h host.Host, validated endpointValidated) int {
+	info, err := probe.Reserve(ctx, h, validated.relay, validated.id.ID)
+	if err != nil {
+		fmt.Fprintln(stderr, "listen: reserve:", err)
+		return 1
+	}
+	ready := probe.ReadyEvent{
+		Event:                "ready",
+		Role:                 "listen",
+		Peer:                 validated.id.ID.String(),
+		Relay:                validated.relay.RelayID.String(),
+		AnnounceAddrs:        info.AnnounceAddrs,
+		VoucherVerified:      true,
+		LimitBytes:           info.LimitData,
+		LimitDurationSeconds: uint64(info.LimitDuration / time.Second),
+	}
+	if err := probe.WriteJSONLine(stdout, ready); err != nil {
+		fmt.Fprintln(stderr, "listen: write ready:", err)
+		return 1
+	}
+	<-ctx.Done()
+	fmt.Fprintln(stderr, "listen: timed out waiting for dial")
 	return 1
 }
 
