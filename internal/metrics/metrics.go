@@ -1,7 +1,10 @@
 package metrics
 
 import (
+	"fmt"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/alexcdever/cardmind-relay/internal/config"
 )
@@ -23,27 +26,54 @@ func New() *Metrics {
 }
 
 func (m *Metrics) ReservationAllowed(renewal bool) {
-	_ = renewal
+	m.reservations.Add(1)
+	if !renewal {
+		m.activeReservations.Add(1)
+	}
 }
 
-func (m *Metrics) ReservationRejected() {}
+func (m *Metrics) ReservationRejected() {
+	m.reservationsRejected.Add(1)
+}
 
 func (m *Metrics) ReservationClosed(count int) {
-	_ = count
+	m.activeReservations.Add(-int64(count))
 }
 
-func (m *Metrics) ConnectionOpened() {}
+func (m *Metrics) ConnectionOpened() {
+	m.forwardedConnections.Add(1)
+	m.activeCircuits.Add(1)
+}
 
-func (m *Metrics) ConnectionClosed() {}
+func (m *Metrics) ConnectionClosed() {
+	m.activeCircuits.Add(-1)
+}
 
-func (m *Metrics) ConnectionRejected() {}
+func (m *Metrics) ConnectionRejected() {
+	m.connectionsRejected.Add(1)
+}
 
 func (m *Metrics) BytesTransferred(count int) {
-	_ = count
+	m.forwardedBytes.Add(int64(count))
 }
 
 // Render returns the counter lines in a stable text format.
 func (m *Metrics) Render(limits config.Limits) string {
-	_ = limits
-	return ""
+	var out strings.Builder
+	fmt.Fprintf(&out, "cardmind_relay_reservations_total %d\n", m.reservations.Load())
+	fmt.Fprintf(&out, "cardmind_relay_reservations_rejected_total %d\n", m.reservationsRejected.Load())
+	fmt.Fprintf(&out, "cardmind_relay_reservations_active %d\n", m.activeReservations.Load())
+	fmt.Fprintf(&out, "cardmind_relay_forwarded_connections_total %d\n", m.forwardedConnections.Load())
+	fmt.Fprintf(&out, "cardmind_relay_forwarded_connections_rejected_total %d\n", m.connectionsRejected.Load())
+	fmt.Fprintf(&out, "cardmind_relay_forwarded_circuits_active %d\n", m.activeCircuits.Load())
+	fmt.Fprintf(&out, "cardmind_relay_forwarded_bytes_total %d\n", m.forwardedBytes.Load())
+	fmt.Fprintf(&out, "cardmind_relay_limit_reservations %d\n", limits.MaxReservations)
+	fmt.Fprintf(&out, "cardmind_relay_limit_circuits_per_peer %d\n", limits.MaxCircuitsPerPeer)
+	fmt.Fprintf(&out, "cardmind_relay_limit_circuit_duration_seconds %d\n", int64(limits.CircuitDuration/time.Second))
+	fmt.Fprintf(&out, "cardmind_relay_limit_circuit_bytes %d\n", limits.CircuitBytes)
+	fmt.Fprintf(&out, "cardmind_relay_limit_buffer_size %d\n", limits.BufferSize)
+	fmt.Fprintf(&out, "cardmind_relay_limit_max_streams %d\n", limits.MaxStreams)
+	fmt.Fprintf(&out, "cardmind_relay_limit_max_connections %d\n", limits.MaxConnections)
+	fmt.Fprintf(&out, "cardmind_relay_limit_max_memory_bytes %d\n", limits.MaxMemoryBytes)
+	return out.String()
 }

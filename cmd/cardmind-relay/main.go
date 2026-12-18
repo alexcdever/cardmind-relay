@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexcdever/cardmind-relay/internal/config"
 	"github.com/alexcdever/cardmind-relay/internal/identity"
+	"github.com/alexcdever/cardmind-relay/internal/relay"
 )
 
 const signalChannelSize = 1
@@ -82,6 +83,12 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	sigCh := make(chan os.Signal, signalChannelSize)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigCh)
+	svc := relay.New(cfg, id)
+	if err := svc.Start(); err != nil {
+		fmt.Fprintln(stderr, "serve:", err)
+		return 1
+	}
+	defer func() { _ = svc.Close() }()
 	fmt.Fprintf(stdout, "peer_id=%s\n", id.ID)
 	<-sigCh
 	return 0
