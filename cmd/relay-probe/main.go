@@ -203,6 +203,11 @@ func runListen(ctx context.Context, stdout, stderr io.Writer, h host.Host, valid
 			_ = s.Reset()
 		}
 	})
+	relayLost, err := probe.WatchRelayDisconnect(ctx, h, validated.relay.RelayID)
+	if err != nil {
+		fmt.Fprintln(stderr, "listen:", err)
+		return 1
+	}
 	info, err := probe.Reserve(ctx, h, validated.relay, validated.id.ID)
 	if err != nil {
 		fmt.Fprintln(stderr, "listen: reserve:", err)
@@ -230,6 +235,9 @@ func runListen(ctx context.Context, stdout, stderr io.Writer, h host.Host, valid
 			return 1
 		}
 		return emitResult(stdout, stderr, "listen", validated, outcome)
+	case <-relayLost:
+		fmt.Fprintln(stderr, "listen: relay disconnected")
+		return 1
 	case <-ctx.Done():
 		fmt.Fprintln(stderr, "listen: timed out waiting for dial")
 		return 1
