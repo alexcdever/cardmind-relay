@@ -30,12 +30,14 @@ const (
 	frameVerified
 	frameConfirmed
 	frameDone
+	frameFinalAck
 )
 
 const (
 	verifiedMagic  = "VERIFIED"
 	confirmedMagic = "CONFIRMED"
 	doneMagic      = "DONE"
+	finalAckMagic  = "ACKNOWLEDGED"
 )
 
 // ExchangeStats are payload byte counts for one probe side.
@@ -224,6 +226,9 @@ func runListenerExchange(rw io.ReadWriter) (ExchangeStats, error) {
 	if err := checkControlFrame(rw, frameDone, doneMagic, "done frame missing"); err != nil {
 		return ExchangeStats{}, err
 	}
+	if err := writeExpectedFrame(rw, frameFinalAck, []byte(finalAckMagic), "write final ack failed"); err != nil {
+		return ExchangeStats{}, err
+	}
 	nB, nA := len(payloadB), len(payloadA)
 	return ExchangeStats{SentBytes: nA, ReceivedBytes: nB, EchoedBytes: nB}, nil
 }
@@ -279,6 +284,9 @@ func runDialExchange(rw io.ReadWriter, size int) (ExchangeStats, error) {
 		return ExchangeStats{}, err
 	}
 	if err := writeExpectedFrame(rw, frameDone, []byte(doneMagic), "write done failed"); err != nil {
+		return ExchangeStats{}, err
+	}
+	if err := checkControlFrame(rw, frameFinalAck, finalAckMagic, "final ack missing"); err != nil {
 		return ExchangeStats{}, err
 	}
 	nB, nA := len(payloadB), len(payloadA)

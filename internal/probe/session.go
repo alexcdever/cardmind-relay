@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 
 	"github.com/libp2p/go-libp2p/core/host"
@@ -119,8 +121,28 @@ func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expe
 		stream.Reset()
 		return Outcome{}, err
 	}
+	if err := finishListenerStream(stream); err != nil {
+		stream.Reset()
+		return Outcome{}, err
+	}
 	_ = stream.Close()
 	return newOutcome(transport, security, directListenAddrs(h), stats), nil
+}
+
+func finishListenerStream(stream network.Stream) error {
+	var one [1]byte
+	for {
+		n, err := stream.Read(one[:])
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return errors.New("dialer did not close the stream cleanly")
+		}
+		if n > 0 {
+			return errors.New("unexpected trailing data after done")
+		}
+	}
 }
 
 func listenExchangeStream(ctx context.Context, stream network.Stream) (ExchangeStats, error) {
@@ -183,8 +205,32 @@ func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, byte
 		stream.Reset()
 		return ExchangeStats{}, err
 	}
+	if err := finishDialStream(stream); err != nil {
+		stream.Reset()
+		return ExchangeStats{}, err
+	}
 	_ = stream.Close()
 	return stats, nil
+}
+
+func finishDialStream(stream network.Stream) error {
+	if err := stream.CloseWrite(); err != nil {
+		return errors.New("close write failed")
+	}
+	var one [1]byte
+	for {
+		n, err := stream.Read(one[:])
+		if err != nil {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				return errors.New("listener did not close the stream")
+			}
+			return nil
+		}
+		if n > 0 {
+			return errors.New("unexpected trailing data after done")
+		}
+	}
 }
 
 func directListenAddrs(h host.Host) []string {

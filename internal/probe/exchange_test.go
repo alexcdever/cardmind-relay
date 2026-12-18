@@ -274,6 +274,14 @@ func TestDialExchangeRejectsMisbehavingListener(t *testing.T) {
 			_, _, _ = readFrame(conn)
 			_ = writeFrame(conn, frameConfirmed, []byte("WRONG"))
 		}},
+		{"missing final ack", func(t *testing.T, conn net.Conn) {
+			_, bData, _ := readFrame(conn)
+			_ = writeFrame(conn, frameAData, makePayloadForTest("listen", len(bData)+payloadLengthDelta))
+			_ = writeFrame(conn, frameEchoB, bData)
+			_, _, _ = readFrame(conn)
+			_, _, _ = readFrame(conn)
+			_ = writeFrame(conn, frameConfirmed, []byte(confirmedMagic))
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,6 +376,13 @@ func TestListenerExchangeRejectsMisbehavingDialer(t *testing.T) {
 			_ = writeFrame(conn, frameVerified, makeVerified(len(bData), len(aData)))
 			_, _, _ = readFrame(conn)
 			_ = writeFrame(conn, frameConfirmed, []byte(doneMagic))
+		}},
+		{"missing final ack write", func(t *testing.T, conn net.Conn) {
+			aData, bData := listenerPrepDone(conn)
+			_ = writeFrame(conn, frameEchoA, aData)
+			_ = writeFrame(conn, frameVerified, makeVerified(len(bData), len(aData)))
+			_, _, _ = readFrame(conn)
+			_ = writeFrame(conn, frameDone, []byte(doneMagic))
 		}},
 	}
 	for _, tc := range cases {

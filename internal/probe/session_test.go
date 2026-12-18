@@ -111,6 +111,16 @@ func (s *fakeSessionStream) SetDeadline(t time.Time) error {
 	return nil
 }
 
+func (s *fakeSessionStream) CloseWrite() error {
+	if s.conn != nil {
+		if cw, ok := s.conn.(interface{ CloseWrite() error }); ok {
+			return cw.CloseWrite()
+		}
+		return s.conn.Close()
+	}
+	return nil
+}
+
 func (s *fakeSessionStream) Close() error {
 	s.closed = true
 	if s.conn != nil {
