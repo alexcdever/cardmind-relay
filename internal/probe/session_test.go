@@ -13,6 +13,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 func TestValidateExchangeConn(t *testing.T) {
@@ -78,6 +79,8 @@ type fakeDialNetwork struct {
 }
 
 func (n fakeDialNetwork) ConnsToPeer(peer.ID) []network.Conn { return n.conns }
+
+func (n fakeDialNetwork) ListenAddresses() []ma.Multiaddr { return nil }
 
 type fakeDialHost struct {
 	host.Host
@@ -327,4 +330,171 @@ func TestDialExchangeStreamSuccessAndErrors(t *testing.T) {
 			t.Fatalf("stream reset=%v closed=%v deadline=%v", dialStream.reset, dialStream.closed, dialStream.deadlineSet)
 		}
 	})
+}
+
+type fakeDialConn struct {
+	network.Conn
+	remotePeer peer.ID
+	limited    bool
+	remoteAddr ma.Multiaddr
+	state      network.ConnectionState
+}
+
+func (c fakeDialConn) ConnState() network.ConnectionState { return c.state }
+func (c fakeDialConn) RemotePeer() peer.ID                { return c.remotePeer }
+func (c fakeDialConn) Stat() network.ConnStats {
+	var stats network.ConnStats
+	stats.Limited = c.limited
+	return stats
+}
+func (c fakeDialConn) RemoteMultiaddr() ma.Multiaddr { return c.remoteAddr }
+
+type fakeDialSessionHost struct {
+	host.Host
+	net    network.Network
+	stream network.Stream
+}
+
+func (h *fakeDialSessionHost) Network() network.Network { return h.net }
+func (h *fakeDialSessionHost) Connect(context.Context, peer.AddrInfo) error {
+	return nil
+}
+func (h *fakeDialSessionHost) NewStream(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+	return h.stream, nil
+}
+
+func validDialConn(expected peer.ID) fakeDialConn {
+	return fakeDialConn{
+		remotePeer: expected,
+		limited:    true,
+		remoteAddr: ma.StringCast("/ip4/127.0.0.1/tcp/1/ws/p2p/" + expected.String() + "/p2p-circuit"),
+		state:      network.ConnectionState{Transport: "p2p-circuit", Security: "/noise"},
+	}
+}
+
+func startFakeDialExchange(t *testing.T, netConn network.Conn) *fakeSessionStream {
+	t.Helper()
+	local, remote := net.Pipe()
+	t.Cleanup(func() { _ = remote.Close() })
+	listenStream := &fakeSessionStream{conn: remote}
+	go func() { _, _ = runListenerExchange(listenStream) }()
+	return &fakeSessionStream{conn: local, netConn: netConn}
+}
+
+func TestDialSessionUsesActualExchangeStreamConn(t *testing.T) {
+	expected := mustPeer(t, testPeerID(t))
+	relayID := mustPeer(t, testPeerID(t))
+	other := mustPeer(t, testPeerID(t))
+	relay, err := ParseRelayAddr("/ip4/127.0.0.1/tcp/12345/tls/sni/relay.example.com/ws/p2p/" + relayID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("valid consistent stream reports raw state", func(t *testing.T) {
+		candidate := validDialConn(expected)
+		actual := validDialConn(expected)
+		actual.state.Security = ""
+		candidate.state.Security = ""
+		stream := startFakeDialExchange(t, actual)
+		h := &fakeDialSessionHost{net: fakeDialNetwork{conns: []network.Conn{candidate}}, stream: stream}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		outcome, err := DialSession(ctx, h, relay, expected, 128)
+		if err != nil {
+			t.Fatalf("DialSession: %v", err)
+		}
+		if outcome.ConnStateTransport != "p2p-circuit" || outcome.ConnStateSecurity != "" || outcome.Transport != "p2p-circuit" || outcome.Security != "/noise" || !outcome.Verified {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	cases := []struct {
+		name      string
+		candidate func() fakeDialConn
+		actual    func() fakeDialConn
+		wantErr   string
+	}{
+		{
+			name:      "candidate and stream state mismatch",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.state.Security = ""
+				return c
+			},
+			wantErr: "stream connection mismatch",
+		},
+		{
+			name:      "candidate and stream remote addr mismatch",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.remoteAddr = ma.StringCast("/ip4/127.0.0.1/tcp/2/ws/p2p/" + expected.String() + "/p2p-circuit")
+				return c
+			},
+			wantErr: "stream connection mismatch",
+		},
+		{
+			name:      "stream wrong remote peer",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.remotePeer = other
+				return c
+			},
+			wantErr: "remote peer mismatch",
+		},
+		{
+			name:      "stream not limited",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.limited = false
+				return c
+			},
+			wantErr: "connection is not limited",
+		},
+		{
+			name:      "stream not relayed path",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.remoteAddr = ma.StringCast("/ip4/127.0.0.1/tcp/1/ws")
+				return c
+			},
+			wantErr: "connection path is not relayed",
+		},
+		{
+			name:      "stream wrong transport",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.state.Transport = "tcp"
+				return c
+			},
+			wantErr: "unexpected transport",
+		},
+		{
+			name:      "stream wrong security",
+			candidate: func() fakeDialConn { return validDialConn(expected) },
+			actual: func() fakeDialConn {
+				c := validDialConn(expected)
+				c.state.Security = "/tls"
+				return c
+			},
+			wantErr: "unexpected security",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := startFakeDialExchange(t, tc.actual())
+			h := &fakeDialSessionHost{net: fakeDialNetwork{conns: []network.Conn{tc.candidate()}}, stream: stream}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			outcome, err := DialSession(ctx, h, relay, expected, 128)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("DialSession outcome=%+v err=%v, want %q", outcome, err, tc.wantErr)
+			}
+		})
+	}
 }
