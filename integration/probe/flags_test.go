@@ -183,14 +183,24 @@ func TestListenDialAcceptValidFormsAndRejectUntrustedTLS(t *testing.T) {
 			t.Fatalf("dial max bytes exit = %d, want 1; stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 		}
 	})
-	t.Run("valid public dns form is accepted by argument parsing", func(t *testing.T) {
+	t.Run("valid public dns form is accepted by argument parsing without network", func(t *testing.T) {
 		start := time.Now()
-		res := runCLI(t, bin, "listen", "-key", keyA, "-relay", publicRelay, "-peer", peerB, "-timeout", "1s")
+		missingKey := filepath.Join(dir, "missing-public.key")
+		res := runCLI(t, bin, "listen", "-key", missingKey, "-relay", publicRelay, "-peer", peerB, "-timeout", "1s")
 		if res.code != 1 {
 			t.Fatalf("public form exit = %d, want runtime failure 1; stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 		}
-		if time.Since(start) > 15*time.Second {
+		if time.Since(start) > 5*time.Second {
 			t.Fatalf("public form took too long: %s", time.Since(start))
+		}
+		if res.stdout != "" {
+			t.Fatalf("public form wrote stdout=%q", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "identity file unavailable") {
+			t.Fatalf("public form did not fail at identity loading: stderr=%q", res.stderr)
+		}
+		if strings.Contains(res.stderr, "connect relay") || strings.Contains(res.stderr, "failed to dial") {
+			t.Fatalf("public form reached network connect: stderr=%q", res.stderr)
 		}
 	})
 
