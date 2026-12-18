@@ -347,3 +347,18 @@ func waitHealthz(t *testing.T, port int, wantPeer string) {
 	}
 	t.Fatalf("healthz on port %d did not report peer %s within 10s", port, wantPeer)
 }
+
+func keygenIdentity(t *testing.T, bin, dir, name string) (string, string, []byte) {
+	t.Helper()
+	keyPath := filepath.Join(dir, name+".key")
+	res := runCLI(t, bin, "keygen", "-key", keyPath)
+	if res.code != 0 {
+		t.Fatalf("keygen %s exit = %d stderr=%q", name, res.code, res.stderr)
+	}
+	id := strings.TrimSpace(res.stdout)
+	data, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read %s key: %v", name, err)
+	}
+	return keyPath, id, data
+}
