@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +40,25 @@ func assertNoKeyLeak(t *testing.T, keyData []byte, outputs ...string) {
 				t.Fatal("output leaked private key material")
 			}
 		}
+	}
+}
+
+func assertHealthzIdentity(t *testing.T, healthURL, wantPeerID string) {
+	t.Helper()
+	waitHealthz(t, healthURL, 10*time.Second)
+	status, body := httpGetStatus(t, healthURL)
+	if status != http.StatusOK {
+		t.Fatalf("healthz status = %d, want 200", status)
+	}
+	var health struct {
+		Status string `json:"status"`
+		PeerID string `json:"peer_id"`
+	}
+	if err := json.Unmarshal([]byte(body), &health); err != nil {
+		t.Fatalf("healthz body %q: %v", body, err)
+	}
+	if health.Status != "ok" || health.PeerID != wantPeerID {
+		t.Fatalf("healthz = %+v, want status ok peer_id %s", health, wantPeerID)
 	}
 }
 
@@ -110,12 +132,15 @@ func TestIdentityInitAndServiceRestart(t *testing.T) {
 	}
 	assertNoKeyLeak(t, keyData, stdout2, stderr2)
 
-	cfgPath := writeTestConfig(t, dir, keyPath)
+	wsPort, mgmtPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	cfgPath := writeStrictConfig(t, dir, wsPort, mgmtPort, keyPath, []string{validPeerString(t)})
+	healthURL := fmt.Sprintf("http://127.0.0.1:%d/healthz", mgmtPort)
 	first := startServe(t, bin, cfgPath)
 	firstID := strings.TrimSpace(first.waitLine(t, "peer_id=", 8*time.Second))
 	if firstID != id.String() {
 		t.Fatalf("serve peer_id = %q, want %q", firstID, id)
 	}
+	assertHealthzIdentity(t, healthURL, id.String())
 	firstCode := first.stop(t)
 	if firstCode != 0 {
 		t.Fatalf("first serve exit = %d, want 0; stderr=%q", firstCode, first.stderr.String())
@@ -125,6 +150,7 @@ func TestIdentityInitAndServiceRestart(t *testing.T) {
 	if secondID != firstID {
 		t.Fatalf("restarted serve peer_id = %q, want %q", secondID, firstID)
 	}
+	assertHealthzIdentity(t, healthURL, id.String())
 	secondCode := second.stop(t)
 	if secondCode != 0 {
 		t.Fatalf("second serve exit = %d, want 0; stderr=%q", secondCode, second.stderr.String())

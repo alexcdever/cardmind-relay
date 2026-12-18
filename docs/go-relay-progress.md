@@ -1,6 +1,20 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay`、`p04-probe` 与 `p04-release` 已完成（`p04-release` 仅本机脚本/模板/文档与本机同源实测，不是实际部署；含探针私钥目录属主命令修正）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay`、`p04-probe`、`p04-release` 与 `p04-id` 已完成（`p04-release` 仅本机脚本/模板/文档与本机同源实测，不是实际部署；含探针私钥目录属主命令修正；`p04-id` 仅本机真实 CLI/HTTP 复验与测试补充，生产 journal 只读核对因本机 SSH 不可达未完成，无代码修复、无新 release）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。
+
+## 部署后身份核验（p04-id）
+
+已完成（仅限本机实测与测试补充；生产 journal 只读核对未完成，真实双异网验收保持阻塞；本轮未修改产品实现、生产配置或部署）。以 `1a2d7ae` 为基线，开始进度提交 `e0bda91`；完成进度由本文件最后的单独提交记录。
+
+- 本机实测（真实编译后的 CLI，临时身份文件与临时配置，同一 Ed25519 密钥）：
+  - `init` 输出公开 PeerID；同一密钥两次启动真实 `serve`，两次 `/healthz` 均返回 200、`status` 为 `ok`、`peer_id` 等于 `init` 输出；重启前后 PeerID 一致。
+  - 身份文件保持普通文件 0600，重启前后内容未被改写；重复 `init` 不覆盖既有身份文件。
+  - 启动与停止日志无 stderr 输出，stdout/stderr 均未泄漏私钥字节、十六进制或 Base64 编码。
+  - 以上仅为本机回环事实，不代表真实双异网或生产部署验证。
+- 既有重启集成测试（`integration/relay/identity_test.go` 的 `TestIdentityInitAndServiceRestart`）已覆盖真实编译二进制、`init`、密钥 0600/不覆盖、两次真实 `serve` 的 `peer_id=` 一致、SIGTERM 退出码 0 与日志/私钥泄漏检查；本轮补充两次服务的 `/healthz` 真实 HTTP 断言（HTTP 200、`status == "ok"`、`peer_id` 等于 `init` 输出），提交 `3907e46`。临时把期望值改为错误 ID 时断言按预期失败（日志 `/tmp/p04-id-logs/negative-healthz-mismatch.log`），随后已还原，无产品代码改动。
+- 生产 journal 只读核对未完成：本机执行 `ssh dogcloud` 返回 `Permission denied (publickey,password)`，`ssh openclaw` 返回 `Host key verification failed`，因此无法取得 dogcloud 首次启动日志或生产 `/healthz` 与 `init` 的对照。无生产日志证据，不生造生产值。
+- 需要 OpenClaw 补交的只读事实：dogcloud 首次启动与重启的 journal 日志（仅日志文本，不回传私钥内容）；生产 `init` 输出的公开 PeerID 与两次 `/healthz` 返回的 `status`/`peer_id` 对照；生产身份文件权限与重启前后是否改写的只读核对结果。补齐前生产部署后身份核验保持未验证。
+- 结论：本机实测与既有测试均未发现身份缺陷，无代码修复结论，不产生新 release（现有发布与部署产物不变）；不声称真实双异网或生产部署验证通过。真实双异网验收与 P0-4 外部跨网项保持未开始/阻塞。下文三轮记录为交付时的历史状态。
 
 ## 1. 三轮状态
 
