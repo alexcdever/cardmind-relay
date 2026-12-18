@@ -1,0 +1,51 @@
+# Go 受限中继现状（p04-relay）
+
+本文是现状类文档，描述当前仓库里的 Go 受限中继（`cmd/cardmind-relay`）。旧 Rust iroh 实现及其文档、配置、命令保持原样保留；旧文档里的 `cardmind-relay --config ...`、`config/relay.example.toml` 等命令与配置**仅适用于旧版 Rust 实现**，不是本文 Go 入口。Go 服务不迁移、不复用旧身份。当前仅完成本机回环实现与自验；尚未部署，真实双异网与公网环境未验证（属后续 p04-probe、p04-release 与外部核验）。
+
+## 公开入口
+
+```bash
+go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
+/tmp/cardmind-relay init -key /abs/private/identity.key
+/tmp/cardmind-relay serve -config /abs/relay.json
+```
+
+- `init -key <绝对路径>`：在私有目录（无组/其他权限、非符号链接）创建 0600 的 Ed25519 身份文件，仅向标准输出打印公开 PeerID；已存在时不覆盖。
+- `serve -config <绝对路径>`：严格读取 JSON 配置；身份文件缺失、权限不是 0600、符号链接、内容非法或非 Ed25519 时拒绝启动，错误不输出私钥。启动成功后向标准输出打印 `peer_id=<公开 PeerID>`，收到 `SIGTERM`/`SIGINT` 后关闭服务并释放端口。
+
+## 严格配置
+
+配置文件必须是绝对、规范路径的 JSON 对象，拒绝重复键、未知字段、非法类型、尾随数据与旧授权 enforced 配置（例如 `[auth]`、`auth_service_url`、`session_signing_key` 等旧字段或旧 TOML）。任何校验失败都失败关闭，且错误信息不包含配置内容。
+
+| 字段 | 说明 |
+|---|---|
+| `listen` | 必填，仅允许回环 WebSocket 多址，如 `/ip4/127.0.0.1/tcp/<port>/ws` 或 `/ip6/::1/tcp/<port>/ws` |
+| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.p04.example/tcp/443/tls/ws`；接受 `dns`/`dns4`/`dns6`，拒绝 IP、单标签、回环与 `.local`/`.test`/`.invalid`/`.arpa`/`.internal` 等特殊域 |
+| `key_file` | 必填，身份文件绝对规范路径 |
+| `management_listen` | 必填，仅允许回环 IP 的 `host:port`（端口 1–65535） |
+| `allowed_peers` | 必填，非空、无重复、合法的 libp2p PeerID 列表 |
+| `limits` | 可选对象，缺省使用低内存默认值；未知字段、非整数、越界或零值拒绝 |
+
+`limits` 字段（均显式配置，缺省值见 `internal/config` 的 `DefaultLimits`）：`reservation_ttl_seconds`、`max_reservations`、`max_reservations_per_peer`、`max_reservations_per_ip`、`max_circuits_per_peer`、`circuit_duration_seconds`、`circuit_bytes`、`buffer_size`、`max_streams`、`max_connections`、`max_memory_bytes`。
+
+## 管理端点
+
+管理 HTTP 监听只绑定配置的回环地址，仅提供两个 GET 端点，其余路径 404、非 GET 405；WebSocket 监听端口不能读取管理端点。
+
+- `GET /healthz`：200，JSON `{"status":"ok","peer_id":"<公开 PeerID>"}`。
+- `GET /metrics`：200，纯文本指标，区分预留、转发连接与字节，并暴露当前资源上限：`cardmind_relay_active`、`cardmind_relay_reservations_total`、`cardmind_relay_reservations_rejected_total`、`cardmind_relay_reservations_active`、`cardmind_relay_forwarded_connections_total`、`cardmind_relay_forwarded_connections_rejected_total`、`cardmind_relay_forwarded_circuits_active`、`cardmind_relay_forwarded_bytes_total` 以及 `cardmind_relay_limit_*` 上限值。
+
+## 中继行为与许可边界
+
+- 服务 host 只监听配置的回环 WebSocket 地址，安全层只启用 Noise；不启用其他传输、发现、自动中继或 NAT 穿透。
+- 预留公告仅来自配置的 `announce` 地址（由 `AddrsFactory` 与预留地址过滤共同约束），回包中只包含 `<announce>/p2p/<relay PeerID>`，不泄露回环或 IP 地址。
+- 预留 voucher 由中继身份签名，包含 Relay PeerID、预留 PeerID 与到期时间；回包限额与配置的 `circuit_duration_seconds`、`circuit_bytes` 一致。
+- 许可按 `allowed_peers` 显式 PeerID 白名单判定，不基于来源 IP 或代理 IP；非白名单 Peer 的预留、非白名单源/目标拨号、未预留目标与非法目标均被拒绝，不允许任意代理或绕路。
+- `internal/relay` 将上游 `go-libp2p v0.53.0` 的 `circuitv2/relay` 事件映射到本地指标。
+
+## 可验证边界（criterion 5）
+
+本轮自动化在本机回环使用真实独立进程与真实仅 WebSocket、Noise 安全层的 libp2p host 验证以下行为，并明确其边界：
+
+- **已验证**：两个白名单 host 不监听任何直连地址，仅经服务的 `/p2p-circuit` 受限连接（双方 `Stat().Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、出站 `Transport=p2p-circuit`；入站接收端 `ConnState().Security=/noise`），在两个方向逐字节交换随机合成数据并比对一致；连接前后对比 `/metrics`，只有预留与实际转发类指标发生变化（预留总数/活跃数、转发连接总数/活跃电路、转发字节），其余指标（含拒绝计数、上限、服务活跃状态）保持不变；预留凭证（voucher）、合成载荷、身份私钥原文及其常见编码不出现在服务日志、服务工作目录、服务 `TMPDIR` 或测试临时配置/密钥目录的新文件中；服务不落盘内容或票据，也不写数据库。
+- **未声称/未覆盖**：测试不抓取中继套接字线字节、不读取中继进程内存、不做内核/磁盘取证，因此“中继不持有明文内容”的结论来自端到端 Noise 加密与受限转发行为，而不是对中继内存的观测；`Noise` 端到端加密使中继只转发密文流。测试仅在回环与合成数据上进行，不代表真实双异网、公网 DNS/TLS 终止、反向代理、长期运行或部署后行为；这些属后续 p04-probe、p04-release 与外部核验，当前外部未部署、未验证。旧 Rust iroh 实现、授权、session 与旧版命令保留可用；旧文档内容不改，仅在此说明其仅指旧版。
