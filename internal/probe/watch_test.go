@@ -84,35 +84,107 @@ func TestWatchRelayDisconnectSubscribesAndFilters(t *testing.T) {
 	close(sub.out)
 }
 
+func TestWatchRelayDisconnectClosesSignalWithoutBlocking(t *testing.T) {
+	relay := mustPeer(t, testPeerID(t))
+	sub := &fakeSubscription{out: make(chan any, 1), closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lost, err := WatchRelayDisconnect(ctx, fakeHost{bus: fakeBus{sub: sub}}, relay)
+	if err != nil {
+		t.Fatalf("WatchRelayDisconnect: %v", err)
+	}
+	sub.out <- event.EvtPeerConnectednessChanged{Peer: relay, Connectedness: network.NotConnected}
+	select {
+	case <-sub.closed:
+	case <-time.After(time.Second):
+		t.Fatal("watch blocked without a signal receiver")
+	}
+	select {
+	case _, ok := <-lost:
+		if ok {
+			t.Fatal("relay disconnect signal sent a value instead of closing the channel")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("relay disconnect signal did not close the channel")
+	}
+	select {
+	case _, ok := <-lost:
+		if ok {
+			t.Fatal("relay disconnect signal channel reopened or held a value")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("relay disconnect signal channel is not closed")
+	}
+}
+
+func TestWatchRelayDisconnectKeepsSignalOpenOnUnrelatedEventsAndCancel(t *testing.T) {
+	relay := mustPeer(t, testPeerID(t))
+	other := mustPeer(t, testPeerID(t))
+	sub := &fakeSubscription{out: make(chan any), closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	lost, err := WatchRelayDisconnect(ctx, fakeHost{bus: fakeBus{sub: sub}}, relay)
+	if err != nil {
+		t.Fatalf("WatchRelayDisconnect: %v", err)
+	}
+	sub.out <- "unexpected type"
+	sub.out <- event.EvtPeerConnectednessChanged{Peer: other, Connectedness: network.NotConnected}
+	sub.out <- event.EvtPeerConnectednessChanged{Peer: relay, Connectedness: network.Connected}
+	select {
+	case _, ok := <-lost:
+		t.Fatalf("unrelated event affected signal channel, ok=%v", ok)
+	default:
+	}
+	cancel()
+	select {
+	case <-sub.closed:
+	case <-time.After(time.Second):
+		t.Fatal("subscription leaked after context cancel")
+	}
+	select {
+	case _, ok := <-lost:
+		t.Fatalf("context cancel affected signal channel, ok=%v", ok)
+	default:
+	}
+}
+
 func TestWatchRelayDisconnectStopsOnClosedSubOrCancel(t *testing.T) {
 	relay := mustPeer(t, testPeerID(t))
 	t.Run("closed channel", func(t *testing.T) {
-		sub := &fakeSubscription{out: make(chan any)}
+		sub := &fakeSubscription{out: make(chan any), closed: make(chan struct{})}
 		close(sub.out)
 		lost, err := WatchRelayDisconnect(context.Background(), fakeHost{bus: fakeBus{sub: sub}}, relay)
 		if err != nil {
 			t.Fatalf("WatchRelayDisconnect closed channel: %v", err)
 		}
 		select {
-		case <-lost:
-			t.Fatal("closed subscription reported disconnect")
-		case <-time.After(50 * time.Millisecond):
+		case <-sub.closed:
+		case <-time.After(time.Second):
+			t.Fatal("subscription leaked after channel close")
+		}
+		select {
+		case _, ok := <-lost:
+			t.Fatalf("closed subscription affected signal channel, ok=%v", ok)
+		default:
 		}
 	})
 	t.Run("context cancel", func(t *testing.T) {
-		sub := &fakeSubscription{out: make(chan any, 1)}
+		sub := &fakeSubscription{out: make(chan any, 1), closed: make(chan struct{})}
 		ctx, cancel := context.WithCancel(context.Background())
 		lost, err := WatchRelayDisconnect(ctx, fakeHost{bus: fakeBus{sub: sub}}, relay)
 		if err != nil {
 			t.Fatalf("WatchRelayDisconnect cancel: %v", err)
 		}
 		cancel()
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-sub.closed:
+		case <-time.After(time.Second):
+			t.Fatal("subscription leaked after context cancel")
+		}
 		sub.out <- event.EvtPeerConnectednessChanged{Peer: relay, Connectedness: network.NotConnected}
 		select {
-		case <-lost:
-			t.Fatal("cancelled watch reported disconnect")
-		case <-time.After(50 * time.Millisecond):
+		case _, ok := <-lost:
+			t.Fatalf("cancelled watch affected signal channel, ok=%v", ok)
+		default:
 		}
 	})
 	t.Run("subscribe error", func(t *testing.T) {
