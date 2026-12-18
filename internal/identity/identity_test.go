@@ -64,7 +64,8 @@ func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 	if loaded.Key.Type() != crypto.Ed25519 {
 		t.Fatalf("key type = %v, want Ed25519", loaded.Key.Type())
 	}
-	if _, err := Init(keyPath); err == nil {
+	_, secondErr := Init(keyPath)
+	if secondErr == nil {
 		t.Fatal("second Init succeeded, want overwrite refusal")
 	}
 	after, err := os.ReadFile(keyPath)
@@ -75,7 +76,7 @@ func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 		t.Fatal("second Init changed identity file")
 	}
 	for _, encoded := range []string{hex.EncodeToString(raw), base64.StdEncoding.EncodeToString(raw)} {
-		if bytes.Contains([]byte(err.Error()), []byte(encoded)) {
+		if bytes.Contains([]byte(secondErr.Error()), []byte(encoded)) {
 			t.Fatal("error leaked key material")
 		}
 	}

@@ -43,6 +43,9 @@ func assertNoKeyLeak(t *testing.T, keyData []byte, outputs ...string) {
 func TestIdentityInitAndServiceRestart(t *testing.T) {
 	bin := relayBinary(t)
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod identity dir: %v", err)
+	}
 	keyPath := filepath.Join(dir, "identity.key")
 	stdout, stderr, code := runCLI(t, bin, "init", "-key", keyPath)
 	if code != 0 {
