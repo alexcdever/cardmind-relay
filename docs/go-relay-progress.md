@@ -1,6 +1,6 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，已完成；含返修轮与返修轮二，仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 与 `p04-probe` 已完成；当前轮次为 `p04-release`（受限离线部署包、模板与运维交接，进行中；仅本地脚本/模板静态与本机同源实测，不是实际部署）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
 | p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二） | 已完成 |
-| p04-release | 打包、部署模板与运维说明 | 未开始 |
+| p04-release | 打包、部署模板与运维说明 | 进行中 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
 ## 2. p04-relay 条目与状态
@@ -30,7 +30,7 @@
 | 复核三轮：配置错误信息不回显未知/重复字段名等用户输入（真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 已完成 |
 | 分机验收工具与反向代理实测 | 后续核验（p04-probe，仅本机等效） | 已完成 |
-| 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
+| 打包、部署模板与说明 | 后续核验（p04-release，进行中） | 进行中 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
 
 ## 3. 红绿链（重排后的当前分支链）
@@ -210,3 +210,18 @@
   - `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS（`p04r2-full-leadwss-nt22nra9.log`）：listen 原始 `connstate_transport=tcp`、`connstate_security=/noise`；dial 原始 `connstate_transport=p2p-circuit`、`connstate_security=""`；`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`；输出无 payload marker、私钥或 voucher 原文（仅 `voucher_verified` 布尔字段），所有子进程 `reaped ... 0`。
   - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（`p04r2-full-leadfinal-fok9zalg.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`p04r2-full-blackbox-5gsptajn.log`）。
 - 清理与约束：`.metrics/`、工作树 `target/`、临时 `/tmp/p04r2-lead-bin`、`/tmp/p04r2-dns-ev*`、sandbox profile/脚本已清理；保留 `.pipeline/tools/` 与共享主树 `target`；无残留进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。`scope_check.js` verdict clean（outOfScope 空）；最后完成进度单独提交后工作区干净。
+
+## 12. p04-release（受限离线部署包、模板与运维交接）
+
+- 状态：进行中。本轮交付可手工执行的受限离线发布包脚本、部署模板、自动化测试与运维交接文档；不是实际部署。**真实部署、真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网/公网环境均未开始/未验证**，保持未开始状态，不能写部署完成。
+- 范围：`scripts/package-release.sh`、`deploy/go/`、`integration/release/`、`docs/go-relay-deploy.md`、`docs/go-relay-plan.md`、`docs/go-relay-progress.md`、`docs/go-relay.md`、`docs/go-relay-probe.md`、`README.md`；不改 `.pipeline/task.md`、旧 Rust/旧文档内容、CardMind、许可服务、主机配置。
+- 边界：仅占位域名 `relay.example.com`（`--domain` 可渲染合法公网 DNS 语法，但真实生产域名不落仓库/脚本）、合成数据、临时目录与随机回环端口、不联网/DNS 解析、不 push/部署、不安装 systemd/nginx。
+- 当前条目状态：
+  - 计划与开始进度文档单独提交（p04-release 进行中；外部核验/真实 nginx/真实部署保持未开始）：已完成。
+  - 验收标准 1：打包脚本、参数校验、交付清单、权限、SHA256SUMS、二进制格式/架构与本机实测（先红后绿、补测/重构）：未开始。
+  - 验收标准 2：模板配置失败关闭/本机同源服务实测与 systemd 静态断言（先红后绿）：未开始。
+  - 验收标准 3：nginx map/server 增量模板静态断言与等效反代引用（先红后绿）：未开始。
+  - 验收标准 4：`docs/go-relay-deploy.md` 与模板/CLI 逐项一致及边界（先红后绿）：未开始。
+  - 验收标准 5：既有 Go/Rust 全量回归门禁：未开始。
+  - 完成计划状态与完成进度状态分别单独提交（进度最后）：未开始。
+- 已核验/未核验边界：本机只做脚本真实执行（占位域名）、模板静态断言、解包模板配置后本机同源原生服务实测（临时回环端口）与既有本机独立 TLS 精确 `/` Upgrade 反代等效测试；未在真实 nginx 运行 `nginx -t`、未安装/启动 systemd、未运行 Linux 二进制（只做交叉构建 ELF 静态检查）、未做真实双异网。完成时由本文件最后的单独提交记录最终提交链与门禁证据。
