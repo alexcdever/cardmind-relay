@@ -182,11 +182,20 @@ func DialSession(ctx context.Context, h host.Host, relay RelayAddr, expected pee
 	if err := h.Connect(ctx, peer.AddrInfo{ID: expected, Addrs: []ma.Multiaddr{circuit}}); err != nil {
 		return Outcome{}, errors.New("connect remote via relay failed")
 	}
-	conn, err := validateDialConnection(h, expected)
+	candidate, err := validateDialConnection(h, expected)
 	if err != nil {
 		return Outcome{}, err
 	}
-	stats, err := dialExchangeStream(ctx, h, expected, bytesLen)
+	stream, err := openDialExchangeStream(ctx, h, expected)
+	if err != nil {
+		return Outcome{}, err
+	}
+	conn, err := validateDialStream(stream, expected, candidate)
+	if err != nil {
+		stream.Reset()
+		return Outcome{}, err
+	}
+	stats, err := exchangeDialStream(ctx, stream, bytesLen)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -202,26 +211,41 @@ func circuitAddr(relay RelayAddr, expected peer.ID) (ma.Multiaddr, error) {
 	return addr, nil
 }
 
-func validateDialConnection(h host.Host, expected peer.ID) (verifiedConn, error) {
+func validateDialConnection(h host.Host, expected peer.ID) (connInfo, error) {
 	conns := h.Network().ConnsToPeer(expected)
 	if len(conns) != 1 {
-		return verifiedConn{}, errors.New("unexpected relayed connection count")
+		return connInfo{}, errors.New("unexpected relayed connection count")
 	}
 	info := connInfoFrom(conns[0], expected)
+	if _, err := validateExchangeConn(info, false); err != nil {
+		return connInfo{}, err
+	}
+	return info, nil
+}
+
+func validateDialStream(stream network.Stream, expected peer.ID, candidate connInfo) (verifiedConn, error) {
+	info := connInfoFrom(stream.Conn(), expected)
 	conn, err := validateExchangeConn(info, false)
 	if err != nil {
 		return verifiedConn{}, err
 	}
+	if info != candidate {
+		return verifiedConn{}, errors.New("exchange stream connection mismatch")
+	}
 	return conn, nil
 }
 
-func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, bytesLen int) (ExchangeStats, error) {
+func openDialExchangeStream(ctx context.Context, h host.Host, expected peer.ID) (network.Stream, error) {
 	streamCtx := network.WithAllowLimitedConn(ctx, "probe exchange")
 	streamCtx = network.WithNoDial(streamCtx, "relay connection established")
 	stream, err := h.NewStream(streamCtx, expected, ExchangeProtocol)
 	if err != nil {
-		return ExchangeStats{}, errors.New("open exchange stream failed")
+		return nil, errors.New("open exchange stream failed")
 	}
+	return stream, nil
+}
+
+func exchangeDialStream(ctx context.Context, stream network.Stream, bytesLen int) (ExchangeStats, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = stream.SetDeadline(deadline)
 	}
@@ -236,6 +260,14 @@ func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, byte
 	}
 	_ = stream.Close()
 	return stats, nil
+}
+
+func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, bytesLen int) (ExchangeStats, error) {
+	stream, err := openDialExchangeStream(ctx, h, expected)
+	if err != nil {
+		return ExchangeStats{}, err
+	}
+	return exchangeDialStream(ctx, stream, bytesLen)
 }
 
 func finishDialStream(stream network.Stream) error {
