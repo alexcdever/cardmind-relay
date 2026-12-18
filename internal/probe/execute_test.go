@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -468,6 +469,53 @@ func (fakeBadConn) Stat() network.ConnStats {
 	return st
 }
 func (fakeBadConn) RemoteMultiaddr() ma.Multiaddr { return ma.StringCast("/p2p-circuit") }
+
+func TestResultEventSerializesRawConnStateFields(t *testing.T) {
+	t.Run("round trip preserves raw conn state", func(t *testing.T) {
+		input := `{"event":"result","role":"listen","peer":"p","remote_peer":"r","relay":"l","path":"/p2p-circuit","limited":true,"transport":"p2p-circuit","security":"/noise","connstate_transport":"tcp","connstate_security":"/noise","listen_addrs":[],"sent_bytes":1,"received_bytes":2,"echoed_bytes":2,"verified":true}`
+		var evt ResultEvent
+		if err := json.Unmarshal([]byte(input), &evt); err != nil {
+			t.Fatalf("unmarshal ResultEvent: %v", err)
+		}
+		var out bytes.Buffer
+		if err := WriteJSONLine(&out, evt); err != nil {
+			t.Fatalf("WriteJSONLine: %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+			t.Fatalf("decode emitted result: %v", err)
+		}
+		if decoded["connstate_transport"] != "tcp" || decoded["connstate_security"] != "/noise" {
+			t.Fatalf("raw conn state not serialized: %s", out.String())
+		}
+		if decoded["transport"] != "p2p-circuit" || decoded["security"] != "/noise" {
+			t.Fatalf("logical transport/security changed: %s", out.String())
+		}
+	})
+	t.Run("emitResult includes raw conn state keys", func(t *testing.T) {
+		id := loadTestIdentity(t, "raw-writer.key")
+		relayID := loadTestIdentity(t, "raw-writer-relay.key")
+		relay, err := ParseRelayAddr("/dns/relay.example.com/tcp/443/tls/ws/p2p/" + relayID.ID.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := EndpointConfig{Role: "dial", ID: id, Relay: relay, PeerID: relayID.ID}
+		outcome := Outcome{Path: "/p2p-circuit", Limited: true, Transport: "p2p-circuit", Security: "/noise", ListenAddrs: []string{}, SentBytes: 1, ReceivedBytes: 2, EchoedBytes: 3, Verified: true}
+		var out, errBuf bytes.Buffer
+		if code := emitResult(&out, &errBuf, cfg, outcome); code != 0 {
+			t.Fatalf("emitResult code = %d stderr=%q", code, errBuf.String())
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+			t.Fatalf("decode emitResult: %v", err)
+		}
+		for _, key := range []string{"connstate_transport", "connstate_security"} {
+			if _, ok := decoded[key].(string); !ok {
+				t.Fatalf("emitResult missing string field %s: %s", key, out.String())
+			}
+		}
+	})
+}
 
 func TestResultWritersAndWriteErrors(t *testing.T) {
 	id := loadTestIdentity(t, "writer.key")

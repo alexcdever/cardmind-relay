@@ -70,6 +70,10 @@ func TestRelayOnlyProbeForwardingJSONMetricsAndNoLeak(t *testing.T) {
 
 	checkResult := func(label string, res map[string]any, localPeer, remotePeer string) (sent, received, echoed float64) {
 		t.Helper()
+		wantRawTransport, wantRawSecurity := "p2p-circuit", ""
+		if label == "listen" {
+			wantRawTransport, wantRawSecurity = "tcp", "/noise"
+		}
 		if res["role"] != label {
 			t.Fatalf("%s role = %v", label, res["role"])
 		}
@@ -87,6 +91,14 @@ func TestRelayOnlyProbeForwardingJSONMetricsAndNoLeak(t *testing.T) {
 		}
 		if res["security"] != "/noise" {
 			t.Fatalf("%s security = %v", label, res["security"])
+		}
+		rawTransport, ok := res["connstate_transport"].(string)
+		if !ok || rawTransport != wantRawTransport {
+			t.Fatalf("%s connstate_transport = %v, want %q", label, res["connstate_transport"], wantRawTransport)
+		}
+		rawSecurity, ok := res["connstate_security"].(string)
+		if !ok || rawSecurity != wantRawSecurity {
+			t.Fatalf("%s connstate_security = %v, want %q", label, res["connstate_security"], wantRawSecurity)
 		}
 		addrs, ok := res["listen_addrs"].([]any)
 		if !ok || len(addrs) != 0 {
