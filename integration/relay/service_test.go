@@ -215,3 +215,60 @@ func TestServiceLifecycleHealthMetricsAndRestart(t *testing.T) {
 	assertPortReleased(t, wsPort)
 	assertPortReleased(t, mgmtPort)
 }
+
+func httpMethodStatus(t *testing.T, method, url string) (int, http.Header) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatalf("new request %s %s: %v", method, url, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Header
+}
+
+func TestManagementEndpointsRejectNonGETIncludingHEAD(t *testing.T) {
+	bin := relayBinary(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "identity.key")
+	if _, stderr, code := runCLI(t, bin, "init", "-key", keyPath); code != 0 {
+		t.Fatalf("init failed: %d %s", code, stderr)
+	}
+	wsPort, mgmtPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	cfgPath := writeStrictConfig(t, dir, wsPort, mgmtPort, keyPath, []string{validPeerString(t)})
+	proc := startServe(t, bin, cfgPath)
+	waitHealthz(t, fmt.Sprintf("http://127.0.0.1:%d/healthz", mgmtPort), 10*time.Second)
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", mgmtPort)
+	for _, path := range []string{"/healthz", "/metrics"} {
+		if status, _ := httpMethodStatus(t, http.MethodGet, base+path); status != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, status)
+		}
+		for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodPatch} {
+			status, header := httpMethodStatus(t, method, base+path)
+			if status != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s status = %d, want 405", method, path, status)
+			}
+			if allow := header.Get("Allow"); allow != http.MethodGet {
+				t.Fatalf("%s %s Allow = %q, want %q", method, path, allow, http.MethodGet)
+			}
+		}
+	}
+	for _, path := range []string{"/", "/metrics/", "/other"} {
+		if status, _ := httpMethodStatus(t, http.MethodGet, base+path); status != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404", path, status)
+		}
+	}
+	if code := proc.stop(t); code != 0 {
+		t.Fatalf("serve exit = %d, want 0; stderr=%q", code, proc.stderr.String())
+	}
+	assertPortReleased(t, mgmtPort)
+}
