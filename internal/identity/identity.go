@@ -187,20 +187,33 @@ func parseIdentity(data []byte) (Identity, error) {
 
 func validateEd25519Material(data []byte, priv crypto.PrivKey) error {
 	canonical, err := crypto.MarshalPrivateKey(priv)
-	if err != nil || !bytes.Equal(canonical, data) {
+	if err != nil {
+		return errInvalidIdentity
+	}
+	if !bytes.Equal(canonical, data) {
 		return errInvalidIdentity
 	}
 	raw, err := priv.Raw()
-	if err != nil || len(raw) != ed25519.PrivateKeySize {
+	if err != nil {
 		return errInvalidIdentity
 	}
+	if len(raw) != ed25519.PrivateKeySize {
+		return errInvalidIdentity
+	}
+	return validateDerivedPublicKey(priv, raw)
+}
+
+func validateDerivedPublicKey(priv crypto.PrivKey, raw []byte) error {
 	derived := ed25519.NewKeyFromSeed(raw[:ed25519.SeedSize])
 	publicBytes := derived[ed25519.SeedSize:]
 	if !bytes.Equal(raw[ed25519.SeedSize:], publicBytes) {
 		return errInvalidIdentity
 	}
 	embeddedPublic, err := priv.GetPublic().Raw()
-	if err != nil || !bytes.Equal(embeddedPublic, publicBytes) {
+	if err != nil {
+		return errInvalidIdentity
+	}
+	if !bytes.Equal(embeddedPublic, publicBytes) {
 		return errInvalidIdentity
 	}
 	return nil

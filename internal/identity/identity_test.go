@@ -183,6 +183,40 @@ func TestPathAndDirectoryRejections(t *testing.T) {
 	}
 }
 
+func makeRedundantEd25519Key(t *testing.T) []byte {
+	t.Helper()
+	priv, _, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := priv.Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := priv.GetPublic().Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(append([]byte(nil), raw...), pub...)
+	out := []byte{0x08, 0x01, 0x12, byte(len(data))}
+	return append(out, data...)
+}
+
+func makeReorderedEd25519Key(t *testing.T) []byte {
+	t.Helper()
+	priv, _, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := priv.Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []byte{0x12, byte(len(raw))}
+	out = append(out, raw...)
+	return append(out, 0x08, 0x01)
+}
+
 func TestLoadRejectsUnsafeOrInvalidIdentity(t *testing.T) {
 	validKey := makeKey(t, crypto.Ed25519)
 	secpKey := makeKey(t, crypto.Secp256k1)
@@ -214,6 +248,22 @@ func TestLoadRejectsUnsafeOrInvalidIdentity(t *testing.T) {
 		}, "not a valid Ed25519 key"},
 		{"non ed25519", func(t *testing.T, keyPath string) {
 			writeKeyFile(t, keyPath, secpKey, 0o600)
+		}, "not a valid Ed25519 key"},
+		{"tampered seed", func(t *testing.T, keyPath string) {
+			data := append([]byte(nil), validKey...)
+			data[5] ^= 1
+			writeKeyFile(t, keyPath, data, 0o600)
+		}, "not a valid Ed25519 key"},
+		{"tampered public key", func(t *testing.T, keyPath string) {
+			data := append([]byte(nil), validKey...)
+			data[len(data)-1] ^= 1
+			writeKeyFile(t, keyPath, data, 0o600)
+		}, "not a valid Ed25519 key"},
+		{"redundant public key encoding", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, makeRedundantEd25519Key(t), 0o600)
+		}, "not a valid Ed25519 key"},
+		{"reordered protobuf fields", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, makeReorderedEd25519Key(t), 0o600)
 		}, "not a valid Ed25519 key"},
 		{"empty file", func(t *testing.T, keyPath string) {
 			writeKeyFile(t, keyPath, nil, 0o600)
