@@ -1,13 +1,24 @@
 package main
 
 import (
+	"context"
+	"crypto/x509"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/alexcdever/cardmind-relay/internal/identity"
+	"github.com/alexcdever/cardmind-relay/internal/probe"
+	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+)
+
+const (
+	minTimeout = time.Second
+	maxTimeout = 300 * time.Second
 )
 
 func main() {
@@ -22,6 +33,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "keygen":
 		return runKeygen(args[1:], stdout, stderr)
+	case "listen", "dial":
+		return runProbe(args[0], args[1:], stdout, stderr)
 	default:
 		usage(stderr)
 		return 2
@@ -50,6 +63,128 @@ func runKeygen(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, id.String())
 	return 0
+}
+
+type endpointArgs struct {
+	role       string
+	keyPath    string
+	relayRaw   string
+	peerRaw    string
+	timeoutRaw string
+	caPath     string
+	bytes      int
+}
+
+func parseEndpointFlags(role string, args []string, stderr io.Writer) (endpointArgs, int) {
+	fs := flag.NewFlagSet(role, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := endpointArgs{role: role}
+	fs.StringVar(&out.keyPath, "key", "", "absolute path to the identity file")
+	fs.StringVar(&out.relayRaw, "relay", "", "explicit WSS relay multiaddr with relay peer ID")
+	fs.StringVar(&out.peerRaw, "peer", "", "expected remote peer ID")
+	fs.StringVar(&out.timeoutRaw, "timeout", "", "operation timeout, e.g. 25s")
+	fs.StringVar(&out.caPath, "ca", "", "optional PEM CA bundle for local tests")
+	if role == "dial" {
+		fs.IntVar(&out.bytes, "bytes", probe.DefaultBytes, "payload size in bytes")
+	}
+	if err := fs.Parse(args); err != nil {
+		return out, 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "usage: relay-probe %s [flags]\n", role)
+		return out, 2
+	}
+	return out, 0
+}
+
+type endpointValidated struct {
+	id       identity.Identity
+	relay    probe.RelayAddr
+	peerID   peer.ID
+	timeout  time.Duration
+	caPool   *x509.CertPool
+	bytesLen int
+}
+
+func validateEndpointArgs(a endpointArgs, stderr io.Writer) (endpointValidated, int) {
+	if !validKeyPath(a.keyPath) || a.relayRaw == "" || a.peerRaw == "" || a.timeoutRaw == "" {
+		fmt.Fprintf(stderr, "usage: relay-probe %s -key <path> -relay <wss-multiaddr> -peer <peer-id> -timeout <duration> [-ca <pem>]\n", a.role)
+		return endpointValidated{}, 2
+	}
+	timeout, err := time.ParseDuration(a.timeoutRaw)
+	if err != nil || timeout < minTimeout || timeout > maxTimeout {
+		fmt.Fprintln(stderr, "invalid -timeout: must be between 1s and 300s")
+		return endpointValidated{}, 2
+	}
+	if a.role == "dial" && (a.bytes < probe.MinBytes || a.bytes > probe.MaxBytes) {
+		fmt.Fprintf(stderr, "invalid -bytes: must be between %d and %d\n", probe.MinBytes, probe.MaxBytes)
+		return endpointValidated{}, 2
+	}
+	var caPool *x509.CertPool
+	if a.caPath != "" {
+		pool, err := probe.LoadCAPool(a.caPath)
+		if err != nil {
+			fmt.Fprintln(stderr, "invalid -ca:", err)
+			return endpointValidated{}, 2
+		}
+		caPool = pool
+	}
+	relay, err := probe.ParseRelayAddr(a.relayRaw)
+	if err != nil {
+		fmt.Fprintln(stderr, "invalid -relay:", err)
+		return endpointValidated{}, 2
+	}
+	peerID, err := peer.Decode(a.peerRaw)
+	if err != nil || peerID == "" {
+		fmt.Fprintln(stderr, "invalid -peer: malformed peer ID")
+		return endpointValidated{}, 2
+	}
+	id, err := identity.Load(a.keyPath)
+	if err != nil {
+		fmt.Fprintln(stderr, a.role+":", err)
+		return endpointValidated{}, 1
+	}
+	if peerID == id.ID || relay.RelayID == id.ID || relay.RelayID == peerID {
+		fmt.Fprintln(stderr, "invalid peer configuration: local, remote and relay peers must differ")
+		return endpointValidated{}, 2
+	}
+	return endpointValidated{
+		id:       id,
+		relay:    relay,
+		peerID:   peerID,
+		timeout:  timeout,
+		caPool:   caPool,
+		bytesLen: a.bytes,
+	}, 0
+}
+
+func runProbe(role string, args []string, stdout, stderr io.Writer) int {
+	parsed, code := parseEndpointFlags(role, args, stderr)
+	if code != 0 {
+		return code
+	}
+	validated, code := validateEndpointArgs(parsed, stderr)
+	if code != 0 {
+		return code
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), validated.timeout)
+	defer cancel()
+	h, err := probe.NewHost(validated.id, validated.caPool)
+	if err != nil {
+		fmt.Fprintln(stderr, role+": start host:", err)
+		return 1
+	}
+	defer func() { _ = h.Close() }()
+	relayInfo := peer.AddrInfo{ID: validated.relay.RelayID, Addrs: []ma.Multiaddr{validated.relay.Base}}
+	if err := h.Connect(ctx, relayInfo); err != nil {
+		fmt.Fprintln(stderr, role+": connect relay:", err)
+		return 1
+	}
+	_ = stdout
+	_ = validated.peerID
+	_ = validated.bytesLen
+	fmt.Fprintln(stderr, role+": connection path not implemented")
+	return 1
 }
 
 func validKeyPath(path string) bool {
