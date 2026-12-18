@@ -6,7 +6,7 @@
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
-| p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含追加轮：方向性转发字节指标与主动外拨门禁） | 已完成 |
+| p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（复核轮：历史重排真实转发红绿、DNS 公告 IP/数字主机校验与反代共享 IP 说明） | 进行中 |
 | p04-probe | 分机验收工具与反向代理实测 | 未开始 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
@@ -29,6 +29,10 @@
 | 追加轮：方向性转发字节指标（保留合计，两方向分别增量且合计正确，数据阶段只预留不变，无 payload 记录） | 本轮实现自验 | 已完成 |
 | 追加轮：中继端主动外拨门禁（ConnectionGater 显式拒绝一切主动外拨，先测试） | 本轮实现自验 | 已完成 |
 | 追加轮：过时进度记录更正、结构判据与全量自检重跑、完成进度单独提交 | 本轮实现自验 | 已完成 |
+| 复核轮：本地历史顺序重排（真实第 5 条转发红测前移；旧尖端 ce2059b 记录在 executor.md），旧测试/内容全保留 | 本轮实现自验 | 已完成 |
+| 复核轮：公告 DNS 拒绝 IP/数字主机/尾点/简写与特殊域绕过（真实 serve 入口先红后绿） | 本轮实现自验 | 未开始 |
+| 复核轮：反代共享 IP 默认仅 8 预留说明（docs/plan/progress） | 本轮实现自验 | 进行中 |
+| 复核轮：结构判据、全量门禁、黑盒自检与完成进度单独提交 | 本轮实现自验 | 未开始 |
 | 分机验收工具与反向代理实测 | 后续核验（p04-probe） | 未开始 |
 | 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
@@ -57,6 +61,13 @@
 - 最终全量门禁（均经 `/tmp/p04-lead.oBJofknR/run`，硬超时 180 秒）：`go test -mod=readonly -count=1 -timeout=170s ./...` exit 0（`followup-go-test-_618burs.log`）；`go vet ./...` exit 0（`followup-go-vet-fux2zdqg.log`）；`go mod verify` all modules verified（`followup-go-verify-nknvd60q.log`）；`gofmt -l` 空（`followup-gofmt-0g4svt7p.log`）；`git diff --check` exit 0（`followup-diff-check-8_bgdr_s.log`）；`cargo test --locked --all-features` 43 项通过（`followup-cargo-test-x4lcitc8.log`）；`cargo fmt --check` exit 0（`followup-cargo-fmt-87e6w0ul.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`followup-cargo-clippy-lc16zk7p.log`）。
 - 独立黑盒驱动（`/tmp/p04-relay-blackbox`，更新合计=两方向之和检查后重跑）：`BLACKBOX PASS ALL`，exit 0（`followup-blackbox-run-b4mbv2p4.log`、`followup-blackbox-build-z9c8ql1k.log`）。
 - 完成提交：计划状态完成 `ea74a7a`；进度完成提交为本文件最后一笔单独提交。
+
+## 4.1 复核轮（历史重排与第 5 条真实红绿）
+
+- 旧尖端保留记录：重排前本地 `p04-relay` 尖端为 `ce2059b`（原第一轮完成链 `... f9546cd → 0a8d25c → e089b83 → 989c351 ... ce2059b`）；因 `e089b83` 的转发测试在原顺序中已直接 PASS（仅文档失败），按审查要求不把该文档失败当第 5 项红灯，也未改写或伪造原证据；在本地未共享分支重排顺序，旧事实与旧日志保留说明于 executor.md。
+- 新链（真实转发红绿）：`5d6eb46` 之后为 `a430793`（真实验收测试前置：真实双 host 经服务预留与转发；因上游 HOP 协议未提供而失败，日志 `rebase2-red-forwarding-c8xkcmc5.log`）→ `e37a2c9`（同一上游 `relay.New` 链路同时转绿第 4、5 项，含原 `f9546cd` 与 `0a8d25c` 生产代码，Go 全量绿 `rebase2-green-c4c5-iq3_3gkz.log`）→ `d76cc07` 文档红 → `f05f323` 文档绿；后续资源上限/追加轮提交相应重放树内容一致（`git diff` 与新链 `003f74c` 与旧尖端树一致）。
+- 反代共享 IP：默认 `max_reservations_per_ip = 8`；反代后所有客户端共享代理 IP（回环），默认仅 8 个预留。已在计划与现状文档特别说明，p04-probe 反代实测与部署须按需显式调高上限。
+- DNS 公告校验（复核轮）：待先红后绿（真实 serve 入口验证 `/dns/127.0.0.1`、`/dns4/127.0.0.1`、`/dns/192.168.1.10`、`/dns/8.8.8.8`、数字末标签/简写/尾点/特殊域等均失败关闭）。
 
 ## 5. 边界与后续核验
 
