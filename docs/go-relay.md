@@ -20,13 +20,13 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 | 字段 | 说明 |
 |---|---|
 | `listen` | 必填，仅允许回环 WebSocket 多址，如 `/ip4/127.0.0.1/tcp/<port>/ws` 或 `/ip6/::1/tcp/<port>/ws` |
-| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.p04.example/tcp/443/tls/ws`；接受 `dns`/`dns4`/`dns6`，拒绝 IP、单标签、回环与 `.local`/`.test`/`.invalid`/`.arpa`/`.internal` 等特殊域 |
+| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.p04.example/tcp/443/tls/ws`；接受 `dns`/`dns4`/`dns6`，为纯语法校验、不做外部解析，拒绝 IP 字面量（包括 `/dns`/`/dns4`/`/dns6` 冒用 IP，如 `127.0.0.1`、`192.168.1.10`、`8.8.8.8`）、数字末标签/数字主机与简写（如 `127.1`、`relay.123`、`relay.9`）、尾点、单标签、空/非法标签以及 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`/`.internal` 等特殊域（大小写与尾点变体同样拒绝） |
 | `key_file` | 必填，身份文件绝对规范路径 |
 | `management_listen` | 必填，仅允许回环 IP 的 `host:port`（端口 1–65535） |
 | `allowed_peers` | 必填，非空、无重复、合法的 libp2p PeerID 列表 |
 | `limits` | 可选对象，缺省使用低内存默认值；未知字段、非整数、越界或零值拒绝 |
 
-`limits` 字段（均显式配置，缺省值为低内存默认值）：`reservation_ttl_seconds`（600）、`max_reservations`（16）、`max_reservations_per_peer`（1）、`max_reservations_per_ip`（8）、`max_circuits_per_peer`（2）、`circuit_duration_seconds`（300）、`circuit_bytes`（1048576，1 MiB）、`buffer_size`（2048）、`max_streams`（64）、`max_connections`（32）、`max_memory_bytes`（33554432，32 MiB）。
+`limits` 字段（均显式配置，缺省值为低内存默认值）：`reservation_ttl_seconds`（600）、`max_reservations`（16）、`max_reservations_per_peer`（1）、`max_reservations_per_ip`（8）、`max_circuits_per_peer`（2）、`circuit_duration_seconds`（300）、`circuit_bytes`（1048576，1 MiB）、`buffer_size`（2048）、`max_streams`（64）、`max_connections`（32）、`max_memory_bytes`（33554432，32 MiB）。注意：默认 `max_reservations_per_ip` 仅 8；反向代理后所有客户端共享代理 IP（回环），默认仅能保留 8 个预留，反代部署与 `p04-probe` 实测须显式评估并按需调高该上限，不能按真实客户端 IP 假设计数。
 
 ## 管理端点
 
