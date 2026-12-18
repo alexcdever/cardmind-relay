@@ -17,7 +17,7 @@ func WatchRelayDisconnect(ctx context.Context, h host.Host, relay peer.ID) (<-ch
 	if err != nil {
 		return nil, errors.New("subscribe relay events failed")
 	}
-	lost := make(chan struct{}, 1)
+	lost := make(chan struct{})
 	go func() {
 		defer sub.Close()
 		for {
@@ -27,7 +27,7 @@ func WatchRelayDisconnect(ctx context.Context, h host.Host, relay peer.ID) (<-ch
 					return
 				}
 				if isRelayDisconnectEvent(raw, relay) {
-					lost <- struct{}{}
+					close(lost)
 					return
 				}
 			case <-ctx.Done():
