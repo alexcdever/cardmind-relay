@@ -267,16 +267,20 @@ func TestReserveFailsWithoutRelayConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHost(id, nil)
+	relayID := testPeerID(t)
+	expected, err := peer.Decode(testPeerID(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = h.Close() }()
-	relayID := testPeerID(t)
 	relay, err := ParseRelayAddr("/dns/relay.example.com/tcp/443/tls/ws/p2p/" + relayID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	h, err := NewHost(id, relay, expected, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	_, err = Reserve(ctx, h, relay, id.ID)

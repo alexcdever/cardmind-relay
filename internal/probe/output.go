@@ -23,3 +23,21 @@ func WriteJSONLine(w io.Writer, value any) error {
 	enc.SetEscapeHTML(false)
 	return enc.Encode(value)
 }
+
+// ResultEvent is the machine-readable final output of one probe endpoint.
+type ResultEvent struct {
+	Event         string   `json:"event"`
+	Role          string   `json:"role"`
+	Peer          string   `json:"peer"`
+	RemotePeer    string   `json:"remote_peer"`
+	Relay         string   `json:"relay"`
+	Path          string   `json:"path"`
+	Limited       bool     `json:"limited"`
+	Transport     string   `json:"transport"`
+	Security      string   `json:"security"`
+	ListenAddrs   []string `json:"listen_addrs"`
+	SentBytes     int      `json:"sent_bytes"`
+	ReceivedBytes int      `json:"received_bytes"`
+	EchoedBytes   int      `json:"echoed_bytes"`
+	Verified      bool     `json:"verified"`
+}

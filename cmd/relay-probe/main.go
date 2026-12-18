@@ -13,6 +13,7 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/alexcdever/cardmind-relay/internal/probe"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -23,6 +24,7 @@ const (
 )
 
 func main() {
+	probe.ClearProxyEnv()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -170,7 +172,7 @@ func runProbe(role string, args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), validated.timeout)
 	defer cancel()
-	h, err := probe.NewHost(validated.id, validated.caPool)
+	h, err := probe.NewHost(validated.id, validated.relay, validated.peerID, validated.caPool)
 	if err != nil {
 		fmt.Fprintln(stderr, role+": start host:", err)
 		return 1
@@ -184,12 +186,23 @@ func runProbe(role string, args []string, stdout, stderr io.Writer) int {
 	if role == "listen" {
 		return runListen(ctx, stdout, stderr, h, validated)
 	}
-	_ = validated.bytesLen
-	fmt.Fprintln(stderr, "dial: connection path not implemented")
-	return 1
+	outcome, err := probe.DialSession(ctx, h, validated.relay, validated.peerID, validated.bytesLen)
+	if err != nil {
+		fmt.Fprintln(stderr, "dial: exchange:", err)
+		return 1
+	}
+	return emitResult(stdout, stderr, "dial", validated, outcome)
 }
 
 func runListen(ctx context.Context, stdout, stderr io.Writer, h host.Host, validated endpointValidated) int {
+	streams := make(chan network.Stream, 4)
+	h.SetStreamHandler(probe.ExchangeProtocol, func(s network.Stream) {
+		select {
+		case streams <- s:
+		default:
+			_ = s.Reset()
+		}
+	})
 	info, err := probe.Reserve(ctx, h, validated.relay, validated.id.ID)
 	if err != nil {
 		fmt.Fprintln(stderr, "listen: reserve:", err)
@@ -209,9 +222,43 @@ func runListen(ctx context.Context, stdout, stderr io.Writer, h host.Host, valid
 		fmt.Fprintln(stderr, "listen: write ready:", err)
 		return 1
 	}
-	<-ctx.Done()
-	fmt.Fprintln(stderr, "listen: timed out waiting for dial")
-	return 1
+	select {
+	case stream := <-streams:
+		outcome, err := probe.ListenSession(ctx, h, stream, validated.peerID)
+		if err != nil {
+			fmt.Fprintln(stderr, "listen: exchange:", err)
+			return 1
+		}
+		return emitResult(stdout, stderr, "listen", validated, outcome)
+	case <-ctx.Done():
+		fmt.Fprintln(stderr, "listen: timed out waiting for dial")
+		return 1
+	}
+}
+
+func emitResult(stdout, stderr io.Writer, role string, validated endpointValidated, outcome probe.Outcome) int {
+	result := probe.ResultEvent{
+		Event:         "result",
+		Role:          role,
+		Peer:          validated.id.ID.String(),
+		RemotePeer:    validated.peerID.String(),
+		Relay:         validated.relay.RelayID.String(),
+		Path:          outcome.Path,
+		Limited:       outcome.Limited,
+		Transport:     outcome.Transport,
+		Security:      outcome.Security,
+		ListenAddrs:   outcome.ListenAddrs,
+		SentBytes:     outcome.SentBytes,
+		ReceivedBytes: outcome.ReceivedBytes,
+		EchoedBytes:   outcome.EchoedBytes,
+		Verified:      outcome.Verified,
+	}
+	if err := probe.WriteJSONLine(stdout, result); err != nil {
+		fmt.Fprintln(stderr, role+": write result:", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "%s: path=%s limited=%t verified=%t\n", role, outcome.Path, outcome.Limited, outcome.Verified)
+	return 0
 }
 
 func validKeyPath(path string) bool {

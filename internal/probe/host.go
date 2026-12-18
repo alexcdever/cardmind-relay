@@ -7,20 +7,24 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	libp2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
-// NewHost builds a probe host with only WebSocket+Noise, no listen addresses,
-// and the explicit CA pool for TLS verification (system roots when nil).
-func NewHost(id identity.Identity, caPool *x509.CertPool) (host.Host, error) {
+// NewHost builds a probe host with only WebSocket+Noise, no direct listen
+// addresses, the explicit relay gater, and verified TLS roots.
+func NewHost(id identity.Identity, relay RelayAddr, expected peer.ID, caPool *x509.CertPool) (host.Host, error) {
 	tlsConfig := &tls.Config{RootCAs: caPool}
 	return libp2p.New(
 		libp2p.Identity(id.Key),
 		libp2p.NoListenAddrs,
+		libp2p.AddrsFactory(func([]ma.Multiaddr) []ma.Multiaddr { return nil }),
 		libp2p.Transport(ws.New, ws.WithTLSClientConfig(tlsConfig)),
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.EnableRelay(),
+		libp2p.ConnectionGater(NewProbeGater(relay, expected)),
 		libp2p.Ping(false),
 		libp2p.DisableMetrics(),
 	)

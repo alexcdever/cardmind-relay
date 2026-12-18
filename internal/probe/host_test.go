@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/alexcdever/cardmind-relay/internal/identity"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 func TestNewHostHasNoListenAddresses(t *testing.T) {
@@ -23,7 +24,16 @@ func TestNewHostHasNoListenAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHost(loaded, nil)
+	relayID := testPeerID(t)
+	relay, err := ParseRelayAddr("/dns/relay.example.com/tcp/443/tls/ws/p2p/" + relayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := peer.Decode(testPeerID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHost(loaded, relay, expected, nil)
 	if err != nil {
 		t.Fatalf("NewHost: %v", err)
 	}
