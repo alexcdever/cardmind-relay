@@ -1,0 +1,9 @@
+{
+  "listen": "/ip4/127.0.0.1/tcp/3341/ws",
+  "announce": "/dns/REPLACE_WITH_PUBLIC_DOMAIN/tcp/443/tls/ws",
+  "key_file": "/var/lib/cardmind-relay-go/identity.key",
+  "management_listen": "127.0.0.1:9092",
+  "allowed_peers": [
+    "REPLACE_WITH_ALLOWED_TEST_PEER_ID"
+  ]
+}

@@ -339,6 +339,7 @@ func sha256BytesHex(data []byte) string {
 
 var (
 	hexHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	gitHashPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	shaLinePattern = regexp.MustCompile(`^([0-9a-f]{64})  (.+)$`)
 )
 
@@ -440,7 +441,7 @@ func gitHead(t *testing.T) string {
 		t.Fatalf("git rev-parse HEAD exit %d: %s", res.code, res.stderr)
 	}
 	head := strings.TrimSpace(res.stdout)
-	if !hexHashPattern.MatchString(head) {
+	if !gitHashPattern.MatchString(head) {
 		t.Fatalf("unexpected HEAD hash %q", head)
 	}
 	return head
