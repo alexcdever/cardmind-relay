@@ -533,10 +533,18 @@ func TestAnnounceRejectsIPNumericHostsAndSpecialDomains(t *testing.T) {
 		"/dns4/RELAY.LOCAL/tcp/443/tls/ws",
 		"/dns4/relay.local./tcp/443/tls/ws",
 		"/dns4/relay.localhost/tcp/443/tls/ws",
+		"/dns/relay.localhost/tcp/443/tls/ws",
 		"/dns4/relay.test/tcp/443/tls/ws",
 		"/dns4/relay.invalid/tcp/443/tls/ws",
 		"/dns4/relay.home.arpa/tcp/443/tls/ws",
+		"/dns/relay.home.arpa/tcp/443/tls/ws",
 		"/dns4/relay.internal/tcp/443/tls/ws",
+		"/dns/relay.onion/tcp/443/tls/ws",
+		"/dns4/relay.alt/tcp/443/tls/ws",
+		"/dns6/RELAY.ONION/tcp/443/tls/ws",
+		"/dns/RELAY.ALT/tcp/443/tls/ws",
+		"/dns/relay.deep.onion/tcp/443/tls/ws",
+		"/dns/relay.deep.alt/tcp/443/tls/ws",
 		"/dns6/::1/tcp/443/tls/ws",
 	}
 	for _, announce := range invalid {
@@ -560,7 +568,7 @@ func TestDNSHostValidationHelpers(t *testing.T) {
 	if isAllDigits("") || !isAllDigits("0") || !isAllDigits("9") || !isAllDigits("0123456789") || isAllDigits("1a") || isAllDigits("a1") {
 		t.Fatal("isAllDigits predicate boundary mismatch")
 	}
-	if !invalidTLD("9") || !invalidTLD("local") || invalidTLD("example") {
+	if !invalidTLD("9") || !invalidTLD("local") || !invalidTLD("onion") || !invalidTLD("alt") || invalidTLD("example") || invalidTLD("com") {
 		t.Fatal("invalidTLD predicate boundary mismatch")
 	}
 	m := baseConfig(t)

@@ -395,7 +395,7 @@ func validateDomainName(host string) error {
 }
 
 func invalidTLD(tld string) bool {
-	if isPrivateTLD(tld) {
+	if isReservedTLD(tld) {
 		return true
 	}
 	return isAllDigits(tld)
@@ -422,7 +422,7 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func isPrivateTLD(tld string) bool {
+func isReservedTLD(tld string) bool {
 	switch tld {
 	case "localhost", "local", "test", "invalid", "arpa", "internal", "onion", "alt":
 		return true
