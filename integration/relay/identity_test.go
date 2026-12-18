@@ -250,3 +250,73 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestIdentityServeRejectsTamperedKeyAndRestartsWithValidKey(t *testing.T) {
+	bin := relayBinary(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "identity.key")
+	stdout, stderr, code := runCLI(t, bin, "init", "-key", keyPath)
+	if code != 0 {
+		t.Fatalf("init exit = %d, stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	peerID := strings.TrimSpace(stdout)
+	original, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read key: %v", err)
+	}
+	if len(original) < 8 {
+		t.Fatalf("serialized identity too short: %d bytes", len(original))
+	}
+	cfgPath := writeStrictConfig(t, dir, freeLoopbackPort(t), freeLoopbackPort(t), keyPath, []string{validPeerString(t)})
+
+	tampered := []struct {
+		name  string
+		index int
+	}{
+		{"seed byte 5", 5},
+		{"embedded public key last byte", len(original) - 1},
+	}
+	for _, tc := range tampered {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append([]byte(nil), original...)
+			data[tc.index] ^= 1
+			if err := os.WriteFile(keyPath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.WriteFile(keyPath, original, 0o600); err != nil {
+					t.Errorf("restore key: %v", err)
+				}
+			}()
+			stdout, stderr, code, timedOut := boundedCLI(t, bin, 3*time.Second, "serve", "-config", cfgPath)
+			if timedOut {
+				t.Fatalf("serve kept running for tampered identity (%s)", tc.name)
+			}
+			if code <= 0 {
+				t.Fatalf("serve exit for tampered identity (%s) = %d, want normal non-zero exit; stdout=%q stderr=%q", tc.name, code, stdout, stderr)
+			}
+			if strings.Contains(stdout, "peer_id=") {
+				t.Fatalf("serve printed peer_id for tampered identity (%s): %q", tc.name, stdout)
+			}
+			assertNoKeyLeak(t, original, stdout, stderr)
+			assertNoKeyLeak(t, data, stdout, stderr)
+		})
+	}
+
+	if err := os.WriteFile(keyPath, original, 0o600); err != nil {
+		t.Fatalf("restore original key: %v", err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		proc := startServe(t, bin, cfgPath)
+		got := strings.TrimSpace(proc.waitLine(t, "peer_id=", 8*time.Second))
+		if got != peerID {
+			t.Fatalf("serve attempt %d peer_id = %q, want %q", attempt, got, peerID)
+		}
+		if code := proc.stop(t); code != 0 {
+			t.Fatalf("serve attempt %d exit = %d, want 0; stderr=%q", attempt, code, proc.stderr.String())
+		}
+	}
+}
