@@ -27,12 +27,12 @@ func New(m *metrics.Metrics, peerID string, limits config.Limits) http.Handler {
 
 func onlyGET(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		if r.Method == http.MethodGet {
+			next(w, r)
 			return
 		}
-		next(w, r)
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
 }
 

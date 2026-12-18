@@ -65,9 +65,14 @@ func TestManagementEndpoints(t *testing.T) {
 		t.Fatalf("GET /healthz with query status = %d, want 200", rec.Code)
 	}
 	for _, path := range []string{"/healthz", "/metrics"} {
-		rec := request(h, http.MethodPost, path)
-		if rec.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("POST %s status = %d, want 405", path, rec.Code)
+		for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodPatch} {
+			rec := request(h, method, path)
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s status = %d, want 405", method, path, rec.Code)
+			}
+			if allow := rec.Header().Get("Allow"); allow != http.MethodGet {
+				t.Fatalf("%s %s Allow = %q, want GET", method, path, allow)
+			}
 		}
 	}
 }
