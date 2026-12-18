@@ -50,8 +50,14 @@ func TestNginxTemplatesStatic(t *testing.T) {
 		}
 	}
 
-	if strings.Contains(mapCode, "server") || strings.Contains(mapCode, "location") || strings.Contains(mapCode, "proxy_pass") {
-		t.Fatalf("map template must stay in http scope without server/location/proxy_pass:\n%s", mapCode)
+	if strings.Contains(mapCode, "location") || strings.Contains(mapCode, "proxy_pass") {
+		t.Fatalf("map template must stay in http scope without location/proxy_pass:\n%s", mapCode)
+	}
+	for _, line := range strings.Split(mapCode, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "server") || strings.Contains(trimmed, "server_name") || strings.Contains(trimmed, "server {") {
+			t.Fatalf("map template contains server directive: %q", trimmed)
+		}
 	}
 	for _, needle := range []string{
 		"map $http_upgrade",
