@@ -77,6 +77,11 @@ func TestNginxTemplatesStatic(t *testing.T) {
 	if got := strings.Count(mapCode, "map "); got < 4 {
 		t.Fatalf("map template has %d map directives, want at least 4", got)
 	}
+	for _, note := range []string{"http {", "HTTP/1.1", "exact"} {
+		if !strings.Contains(mapRaw, note) {
+			t.Fatalf("map template comments missing scope/selector note %q", note)
+		}
+	}
 	for _, forbidden := range []string{"server_name", "ssl_certificate", "listen ", "proxy_set_header"} {
 		if strings.Contains(mapCode, forbidden) {
 			t.Fatalf("map template contains server-scope directive %q", forbidden)
@@ -127,6 +132,11 @@ func TestNginxTemplatesStatic(t *testing.T) {
 		}
 		if strings.HasPrefix(trimmed, "error_page ") && trimmed != "error_page 418 = @cardmind_relay_go_ws;" {
 			t.Fatalf("unexpected error_page directive: %q", trimmed)
+		}
+	}
+	for _, note := range []string{"error_page 418", "existing", "include", "original path"} {
+		if !strings.Contains(serverRaw, note) {
+			t.Fatalf("server snippet comments missing integration/error_page note %q", note)
 		}
 	}
 }
