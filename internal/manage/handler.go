@@ -20,9 +20,20 @@ type Handler struct {
 func New(m *metrics.Metrics, peerID string, limits config.Limits) http.Handler {
 	h := &Handler{registry: m, peerID: peerID, limits: limits}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", h.health)
-	mux.HandleFunc("GET /metrics", h.metrics)
+	mux.HandleFunc("/healthz", onlyGET(h.health))
+	mux.HandleFunc("/metrics", onlyGET(h.metrics))
 	return mux
+}
+
+func onlyGET(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
