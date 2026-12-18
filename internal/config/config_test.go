@@ -577,3 +577,31 @@ func TestDNSHostValidationHelpers(t *testing.T) {
 		t.Fatal("numeric final label 9 accepted")
 	}
 }
+
+func TestConfigErrorsDoNotEchoFieldNames(t *testing.T) {
+	marker := "p04-unit-field-name-marker"
+	peerA := testPeerID(t)
+	base := fmt.Sprintf(`"listen":"/ip4/127.0.0.1/tcp/4001/ws","announce":"%s","key_file":"/tmp/k","management_listen":"127.0.0.1:4101","allowed_peers":["%s"]`, placeholderAnnounce, peerA)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"unknown top-level field", "{" + base + fmt.Sprintf(`,"%s":1}`, marker), "unknown config field"},
+		{"unknown limits field", "{" + base + fmt.Sprintf(`,"limits":{"%s":1}}`, marker), "unknown config field"},
+		{"duplicate top-level field", "{" + base + fmt.Sprintf(`,"%s":1,"%s":2}`, marker, marker), "duplicate config field"},
+		{"duplicate nested field", "{" + base + fmt.Sprintf(`,"limits":{"max_streams":4,"max_streams":5,"%s":1}}`, marker), "duplicate config field"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := configDir(t)
+			_, err := Load(writeRaw(t, dir, tc.body))
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("Load(%s) error = %v, want %q", tc.name, err, tc.want)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Fatalf("Load(%s) echoed user field name: %v", tc.name, err)
+			}
+		})
+	}
+}
