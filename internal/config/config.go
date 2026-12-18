@@ -162,7 +162,7 @@ func parseJSONObject(dec *json.Decoder) (map[string]any, error) {
 			return nil, errors.New("invalid config JSON")
 		}
 		if _, exists := out[key]; exists {
-			return nil, fmt.Errorf("duplicate config field %q", key)
+			return nil, errors.New("duplicate config field")
 		}
 		value, err := parseJSONValue(dec)
 		if err != nil {
@@ -233,7 +233,7 @@ func decodeConfig(root map[string]any) (Config, error) {
 func rejectUnknown(obj map[string]any, allowed map[string]bool) error {
 	for key := range obj {
 		if !allowed[key] {
-			return fmt.Errorf("unknown config field %q", key)
+			return errors.New("unknown config field")
 		}
 	}
 	return nil
