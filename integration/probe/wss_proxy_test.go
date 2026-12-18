@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -234,7 +233,7 @@ func TestWSSProxyListenReservationReadyAndTimeout(t *testing.T) {
 	dir := newPrivateDir(t)
 	svcKey, relayID, _ := keygenIdentity(t, probeBin, dir, "svc")
 	keyA, peerA, keyDataA := keygenIdentity(t, probeBin, dir, "a")
-	keyB, peerB, _ := keygenIdentity(t, probeBin, dir, "b")
+	_, peerB, _ := keygenIdentity(t, probeBin, dir, "b")
 	ca := newTestCA(t, dir, "ca")
 	cert := ca.issue(t, "relay.example.com")
 
@@ -372,5 +371,3 @@ func waitReadyEvent(t *testing.T, p *proc, timeout time.Duration) (map[string]an
 		}
 	}
 }
-
-var _ = os.Getenv
