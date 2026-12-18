@@ -224,12 +224,15 @@ func validateDialConnection(h host.Host, expected peer.ID) (connInfo, error) {
 }
 
 func validateDialStream(stream network.Stream, expected peer.ID, candidate connInfo) (verifiedConn, error) {
-	info := connInfoFrom(stream.Conn(), expected)
-	conn, err := validateExchangeConn(info, false)
+	return validateDialConns(candidate, connInfoFrom(stream.Conn(), expected))
+}
+
+func validateDialConns(candidate, actual connInfo) (verifiedConn, error) {
+	conn, err := validateExchangeConn(actual, false)
 	if err != nil {
 		return verifiedConn{}, err
 	}
-	if info != candidate {
+	if actual != candidate {
 		return verifiedConn{}, errors.New("exchange stream connection mismatch")
 	}
 	return conn, nil
