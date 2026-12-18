@@ -17,7 +17,10 @@ import (
 	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
 )
 
-const closeTimeout = 3 * time.Second
+const (
+	closeTimeout                = 3 * time.Second
+	managementReadHeaderTimeout = 5 * time.Second
+)
 
 // Service is the running relay with its loopback management endpoint.
 type Service struct {
@@ -57,7 +60,7 @@ func (s *Service) Start() error {
 	s.httpListener = ln
 	s.httpServer = &http.Server{
 		Handler:           manage.New(s.metrics, s.id.ID.String(), s.cfg.Limits),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: managementReadHeaderTimeout,
 	}
 	go func() { _ = s.httpServer.Serve(ln) }()
 	return nil

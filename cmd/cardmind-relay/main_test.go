@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,6 +142,52 @@ func TestRunServeFailsOnBadConfigAndIdentity(t *testing.T) {
 	}
 }
 
+func TestRunServeFailsWhenStartCannotBind(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "identity.key")
+	id, err := identity.Init(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	wsPort := blocker.Addr().(*net.TCPAddr).Port
+	mgmtLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgmtPort := mgmtLn.Addr().(*net.TCPAddr).Port
+	_ = mgmtLn.Close()
+	cfg := map[string]any{
+		"listen":            fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws", wsPort),
+		"announce":          "/dns/relay.p04.example/tcp/443/tls/ws",
+		"key_file":          keyPath,
+		"management_listen": fmt.Sprintf("127.0.0.1:%d", mgmtPort),
+		"allowed_peers":     []string{id.String()},
+	}
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "busy.json")
+	if err := os.WriteFile(cfgPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"serve", "-config", cfgPath}, &out, &errOut); code != 1 {
+		t.Fatalf("serve with busy WS port exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "serve:") {
+		t.Fatalf("serve start failure stderr = %q", errOut.String())
+	}
+}
+
 func TestRunServeStartsAndStopsOnSignal(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -157,7 +205,7 @@ func TestRunServeStartsAndStopsOnSignal(t *testing.T) {
 	go func() {
 		done <- run([]string{"serve", "-config", cfgPath}, out, errOut)
 	}()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(1 * time.Second)
 	for !strings.Contains(out.String(), "peer_id=") {
 		if time.Now().After(deadline) {
 			t.Fatalf("serve did not print peer_id; stderr=%q", errOut.String())

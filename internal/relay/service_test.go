@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,6 +15,12 @@ import (
 
 	"github.com/alexcdever/cardmind-relay/internal/config"
 	"github.com/alexcdever/cardmind-relay/internal/identity"
+	libp2p "github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/security/noise"
+	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 func freePort(t *testing.T) int {
@@ -161,4 +169,49 @@ func TestServiceRejectsBusyPorts(t *testing.T) {
 		}
 		_ = ln.Close()
 	})
+}
+
+func TestServiceDisablesPingProtocol(t *testing.T) {
+	wsPort, mgmtPort := freePort(t), freePort(t)
+	cfg, id := testConfig(t, wsPort, mgmtPort)
+	svc := New(cfg, id)
+	if err := svc.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer svc.Close()
+	priv, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := libp2p.New(
+		libp2p.Identity(priv),
+		libp2p.NoListenAddrs,
+		libp2p.Transport(ws.New),
+		libp2p.Security(noise.ID, noise.New),
+		libp2p.DisableRelay(),
+		libp2p.Ping(false),
+		libp2p.DisableMetrics(),
+	)
+	if err != nil {
+		t.Fatalf("client host: %v", err)
+	}
+	defer client.Close()
+	addr, err := ma.NewMultiaddr(fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws/p2p/%s", wsPort, id.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ai, err := peer.AddrInfoFromP2pAddr(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := client.Connect(ctx, *ai); err != nil {
+		t.Fatalf("connect to relay: %v", err)
+	}
+	stream, err := client.NewStream(ctx, id.ID, "/ipfs/ping/1.0.0")
+	if err == nil {
+		_ = stream.Reset()
+		t.Fatal("relay answered ping protocol, want it disabled")
+	}
 }

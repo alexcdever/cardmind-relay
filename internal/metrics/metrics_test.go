@@ -69,7 +69,15 @@ func TestMetricsRenderAndUpdates(t *testing.T) {
 	}
 
 	m.ReservationAllowed(false)
+	values = parseLines(t, m.Render(limits))
+	if values["cardmind_relay_reservations_active"] != 1 || values["cardmind_relay_reservations_total"] != 1 {
+		t.Fatalf("after new reservation: %v", values)
+	}
 	m.ReservationAllowed(true)
+	values = parseLines(t, m.Render(limits))
+	if values["cardmind_relay_reservations_active"] != 1 || values["cardmind_relay_reservations_total"] != 2 {
+		t.Fatalf("after renewed reservation: %v", values)
+	}
 	m.ReservationRejected()
 	m.ReservationClosed(1)
 	m.ConnectionOpened()
