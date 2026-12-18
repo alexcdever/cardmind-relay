@@ -81,20 +81,24 @@ func validateConnBasics(info connInfo) error {
 	return nil
 }
 
-func validateInboundConn(info connInfo) (verifiedConn, error) {
-	secure := string(noise.ID)
-	if info.connStateTransport != "p2p-circuit" && info.connStateTransport != "tcp" {
-		return verifiedConn{}, fmt.Errorf("unexpected transport %q", info.connStateTransport)
-	}
-	if info.connStateSecurity != secure {
-		return verifiedConn{}, fmt.Errorf("inbound security %q is not noise", info.connStateSecurity)
-	}
+func verifiedConnFor(info connInfo, secure string) verifiedConn {
 	return verifiedConn{
 		logicalTransport:   "p2p-circuit",
 		logicalSecurity:    secure,
 		connStateTransport: info.connStateTransport,
 		connStateSecurity:  info.connStateSecurity,
-	}, nil
+	}
+}
+
+func validateInboundConn(info connInfo) (verifiedConn, error) {
+	secure := string(noise.ID)
+	switch {
+	case info.connStateTransport != "p2p-circuit" && info.connStateTransport != "tcp":
+		return verifiedConn{}, fmt.Errorf("unexpected transport %q", info.connStateTransport)
+	case info.connStateSecurity != secure:
+		return verifiedConn{}, fmt.Errorf("inbound security %q is not noise", info.connStateSecurity)
+	}
+	return verifiedConnFor(info, secure), nil
 }
 
 func validateOutboundConn(info connInfo) (verifiedConn, error) {
@@ -105,12 +109,7 @@ func validateOutboundConn(info connInfo) (verifiedConn, error) {
 	if info.connStateSecurity != "" && info.connStateSecurity != secure {
 		return verifiedConn{}, fmt.Errorf("unexpected security %q", info.connStateSecurity)
 	}
-	return verifiedConn{
-		logicalTransport:   "p2p-circuit",
-		logicalSecurity:    secure,
-		connStateTransport: info.connStateTransport,
-		connStateSecurity:  info.connStateSecurity,
-	}, nil
+	return verifiedConnFor(info, secure), nil
 }
 
 func newOutcome(conn verifiedConn, addrs []string, stats ExchangeStats) Outcome {
