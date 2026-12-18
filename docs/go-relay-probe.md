@@ -169,7 +169,7 @@ A 在校验预留 voucher、限额与公告地址后向 stdout 打印 ready JSON
 - host 仅启用 WebSocket 传输与 Noise 安全层；`NoListenAddrs`，直接监听地址为空（只存在 `/p2p-circuit` 电路监听）；不启用 mDNS、bootstrap、发现、自动中继或 NAT 穿透/自动转发。
 - ConnectionGater 仅允许：到指定中继基础 WSS 地址（公网解析后的同域名 443/tls/sni 形式或本机回环精确地址）的拨号，以及到预期对端、经指定中继的 `/p2p-circuit` 拨号；拒绝其他 Peer、其他中继/地址、未带电路的直连地址；入站只接受带电路的连接且通过 `InterceptSecured` 只允许预期对端。
 - 建立交换流时使用 `network.WithAllowLimitedConn` 与 `network.WithNoDial`，避免已有受限连接时 libp2p 重新发起直连拨号；两端都校验对方 PeerID、`Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、出站 transport 与实际路径；入站再校验 `Security=/noise`。
-- 交换协议（`/cardmind/p04/probe/1.0.0`）：B 发送自身随机合成载荷（带标记）；A 完整读取后发送不同长度随机载荷并回显 B 载荷；B 逐字节比较回显、校验 A 载荷标记与长度后回显 A 载荷并发送带长度校验的 verified 帧；A 校验回显与长度后发 confirmed；B 收确认后发 done；A 收到 done 才退出 0。任何截断、错帧、分歧回显、长度不符、确认/完成缺失或超时都返回非零；listener 同时监听中继断开事件并尽快非零退出。
+- 交换协议（`/cardmind/p04/probe/1.0.0`）：B 发送自身随机合成载荷（带标记）；A 完整读取后发送不同长度随机载荷并回显 B 载荷；B 逐字节比较回显、校验 A 载荷标记与长度后回显 A 载荷并发送带长度校验的 verified 帧；A 校验回显与长度后发 confirmed；B 收确认后发 done 并等待 A 的 final-ack；A 收到 done 后发 final-ack，随后 A/B 以 `CloseWrite` + 等待 EOF 的顺序关闭交换流，确保最终帧送达后才关闭 host。任何截断、错帧、分歧回显、长度不符、确认/完成/final-ack 缺失或超时都返回非零；listener 同时监听中继断开事件并尽快非零退出。
 - 服务 `/metrics` 只增加预留与真实转发类指标；服务日志、服务工作目录/TMPDIR、探针工作目录/TMPDIR 与输出中不出现合成载荷标记、私钥或 voucher 原文（进程结束后清理）。
 
 ## 7. 失败路径与网络环境注意
