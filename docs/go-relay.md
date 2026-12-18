@@ -15,12 +15,12 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 
 ## 严格配置
 
-配置文件必须是绝对、规范路径的 JSON 对象，拒绝重复键、未知字段、非法类型、尾随数据与旧授权 enforced 配置（例如 `[auth]`、`auth_service_url`、`session_signing_key` 等旧字段或旧 TOML）。任何校验失败都失败关闭，且错误信息不包含配置内容。
+配置文件必须是绝对、规范路径的 JSON 对象，拒绝重复键、未知字段、非法类型、尾随数据与旧授权 enforced 配置（例如 `[auth]`、`auth_service_url`、`session_signing_key` 等旧字段或旧 TOML）。任何校验失败都失败关闭，进程主动非零退出；错误信息不回显未知/重复字段名、字段值或私钥等敏感内容（缺失字段与类型错误只提示固定的 schema 字段名）。
 
 | 字段 | 说明 |
 |---|---|
 | `listen` | 必填，仅允许回环 WebSocket 多址，如 `/ip4/127.0.0.1/tcp/<port>/ws` 或 `/ip6/::1/tcp/<port>/ws` |
-| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.p04.example/tcp/443/tls/ws`；接受 `dns`/`dns4`/`dns6`，为纯语法校验、不做外部解析，拒绝 IP 字面量（包括 `/dns`/`/dns4`/`/dns6` 冒用 IP，如 `127.0.0.1`、`192.168.1.10`、`8.8.8.8`）、数字末标签/数字主机与简写（如 `127.1`、`relay.123`、`relay.9`）、尾点、单标签、空/非法标签以及 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`/`.internal` 等特殊域（大小写与尾点变体同样拒绝） |
+| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.p04.example/tcp/443/tls/ws`；接受 `dns`/`dns4`/`dns6`。仅做语法与保留用途域校验、不做外部 DNS 解析，语法通过不代表域名已注册、可解析或公网可达。拒绝 IP 字面量（包括 `/dns`/`/dns4`/`/dns6` 冒用 IP，如 `127.0.0.1`、`192.168.1.10`、`8.8.8.8`）、数字末标签/数字主机与简写（如 `127.1`、`relay.123`、`relay.9`）、尾点、单标签、空/非法标签以及保留用途域 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`（含 `.home.arpa`）/`.internal`/`.onion`（RFC 7686）/`.alt`（RFC 9476）（大小写与尾点变体同样拒绝）；保留 `.example` 作为测试占位 |
 | `key_file` | 必填，身份文件绝对规范路径 |
 | `management_listen` | 必填，仅允许回环 IP 的 `host:port`（端口 1–65535） |
 | `allowed_peers` | 必填，非空、无重复、合法的 libp2p PeerID 列表 |
