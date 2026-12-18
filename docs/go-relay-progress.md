@@ -1,13 +1,13 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，复开返修二进行中；仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，已完成；含返修轮与返修轮二，仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二进行中） | 进行中 |
+| p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二） | 已完成 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
@@ -180,13 +180,33 @@
   - `/tmp/p04-relay-blackbox`：直接从模块目录运行 `go run . <service>` 得到 `BLACKBOX PASS ALL`（`p04r-full-blackbox-rw33wweu.log`）；先前直接 `go run /tmp/p04-relay-blackbox` 被 Go 以 outside main module 拒绝（命令路径形态限制，非测试失败，`p04r-full-blackbox-n8i2_94a.log`）。
 - 清理与约束：`.metrics/`、工作树 `target/` 与临时二进制目录已清理；保留 `.pipeline/tools/` 与主树共享 `target` 构建缓存；无残留子进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。最后完成进度单独提交后工作区干净。
 
-## 11. p04-probe 复开返修轮二（进行中）
+## 11. p04-probe 复开返修轮二（已完成）
 
-- 状态：进行中。`task.md` 任务描述不变，验收标准不放宽；只修复独立复验 `probe-review2` 的两项阻断（交换流实际连接的 `ConnState` 来源与公开 DNS 参数测试隔离）。
+- 状态：已完成。`task.md` 任务描述不变，验收标准不放宽；修复独立复验 `probe-review2` 的两项阻断（交换流实际连接的 `ConnState` 来源与公开 DNS 参数测试隔离）。
 - 续干起点：分支 `p04-probe`，HEAD `4ae7588`，工作区干净；旧 `executor.md`/`reviewer.md` 已清理；计划见 `docs/go-relay-plan.md` 第 7.7 节。
-- 开始提交：计划重开 `75c5c74`；进度重开由本文件本次单独提交记录。
+- 开始提交（单独）：计划重开 `75c5c74`；进度重开 `cf3a1ac`。完成计划提交 `c8ece72`；完成进度由本文件最后单独提交记录。
 - 改动前结构基线（`4ae7588` 代码树，作用域 `cmd/relay-probe internal/probe`，全部 `GOPROXY=off`、180 秒硬超时、sandbox 限回环）：
-  - crapper `--threshold 9.99 cmd/relay-probe internal/probe` exit 0，`.metrics/crap.edn` 核查最差 8.1042（`dialReceiveAndEcho` CC8 覆盖率 88.2353%，严格 < 10；日志 `p04r2-base-crap-6myx7sed.log`）。
-  - dryer `--threshold 0.8 cmd/relay-probe internal/probe` exit 0，`No duplicate candidates found.`（`p04r2-base-dry-xpqg4cue.log`）。
+  - crapper `--threshold 9.99` exit 0，`.metrics/crap.edn` 核查最差 8.1042（`dialReceiveAndEcho` CC8 覆盖率 88.2353%，严格 < 10；`p04r2-base-crap-6myx7sed.log`）。
+  - dryer `--threshold 0.8` exit 0，`No duplicate candidates found.`（`p04r2-base-dry-xpqg4cue.log`）。
   - mutator `--no-coverage --mutate-all` 逐文件全目标：session 47/47、watch 7/7、args 46/46、exchange 70/70、execute 25/25、gater 53/53、host 4/4、main 26/26、output 1/1、relayaddr 88/88、reservation 73/73、tls 2/2、env 0；合计 442 sites，442 杀死、0 存活、0 未覆盖（`p04r2-base-mut-*.log`）。
-- 待完成：旧公开 DNS 用例风险证据与隔离；session.go 实际交换流连接校验红/绿/补测/重构及文档更新；结构判据改后全量重测；全量 Go/Rust 门禁与 sandbox 无外联证据；lead 脚本与黑盒自验；清理、scope 检查与完成进度单独提交。
+- 修复一：DialSession 以实际交换流 `stream.Conn()` 校验并取值
+  - 红 `54f29d0`：fake host/stream 让 `ConnsToPeer` 候选连接与交换流 `stream.Conn()` 在 security、remoteAddr、peer、limited、path、transport 上不同；旧实现忽略实际流、返回候选值且 err=nil，7 个子用例行为失败（`p04r2-red-session-unit-etfozqjk.log`）。
+  - 绿 `1dd094a`：`h.NewStream` 后对 `connInfoFrom(stream.Conn(), expected)` 做 `validateExchangeConn(info, false)`，Outcome 原始字段取自实际流连接；保留 `ConnsToPeer` 连接个数与路径基本检查，候选连接与实际流不一致时失败；校验失败 `stream.Reset()`。定向与 internal/integration 测试通过（`p04r2-green-session-unit-dw696paa.log`、`p04r2-green-session-int-1w_symwf.log`）；绿后 crapper 最差仍 8.1042、dryer 无重复、session mutator 53/53（`p04r2-green-crap-1xp4yzvj.log`、`p04r2-green-dry-_lc9gr09.log`、`p04r2-green-mut-session-7_xbq8iy.log`）。
+  - 补测 `5c0bff3`：覆盖 DialSession 连接失败、候选计数错误、建流失败、交换失败路径，并断言校验失败必须 reset 且不 close；session mutator 53/53（`p04r2-supp-session-unit-xg437gyq.log`、`p04r2-supp-mut-session-s40milgk.log`）。
+  - 重构 `327251d`：拆出纯输入校验 `validateDialConns(candidate, actual)`，行为不变；session mutator 53/53、dryer 无重复（`p04r2-ref-session-unit-wj4uf6oz.log`、`p04r2-ref-mut-session-j6yopblb.log`、`p04r2-ref-dry-*.log`）。
+  - 文档 `ff00e36`：`docs/go-relay-probe.md` 明确 `connstate_*`、`path`、`limited` 取自承载交换协议的实际流 `stream.Conn()`，保留候选基本检查并在不一致时失败；原有 `transport`/`security` 逻辑语义不变；计划 7.2 同步。
+- 修复二：公开 DNS 参数测试不再触发外部解析/网络
+  - 改测试前旧版本风险证据：旧 CLI 相同参数（有效 keyA/peerB + 有效公网 DNS WSS）在 sandbox 限回环 + `GODEBUG=netdns=go+2` 下输出 `hostLookupOrder(relay.example.com) = files,dns` 后连接失败退出 1（`p04r2-dns-ev-cli-wxz13byz.log`，出站被拒、0.02s）；旧子测试同 sandbox 通过（`p04r2-oldtest-sandbox-5g_8c6hn.log`）。
+  - 隔离 `1af7dd8`：`flags_test.go` 该用例改用有效公网 DNS WSS 参数但 `-key` 指向缺失绝对路径，在身份加载阶段退出 1（stdout 空、stderr 含 `identity file unavailable`、不含 `connect relay`/`failed to dial`，<5s 且不进入 Execute）；定向测试 exit 0（`p04r2-dns-test-b7u4lpwb.log`）；同参数 `GODEBUG=netdns=go+2` 无 DNS 查询输出（`p04r2-dns-newcli-_j73ypp5.log`）。
+  - 全测试扫描确认其余用例仅访问回环；除该空 key 用例外的公网 DNS 仅用于参数拒绝或纯语法解析；全量 Go 测试在 sandbox（只允许 localhost 出站）+`GODEBUG=netdns=go` 下 exit 0，10 个包通过（`p04r2-full-gotest-sandbox-9icrgzqz.log`；不声称实际抓包）。
+- 改后结构判据（最终树 `ff00e36`，全部 `GOPROXY=off`、180 秒硬超时、sandbox 限回环）：
+  - crapper `--threshold 9.99 cmd/relay-probe internal/probe` exit 0，`.metrics/crap.edn` 117 项最差 8.1042 严格 < 10；`DialSession` CC7 覆盖率 94.7368% CRAP 7.0071（`p04r2-final-crap-cao18i9x.log`）。
+  - dryer `--threshold 0.8` exit 0，`No duplicate candidates found.`（`p04r2-final-dry-1qrhbsqw.log`）。
+  - mutator `--no-coverage --mutate-all` 逐文件全目标：main 26/26、args 46/46、env 0、exchange 70/70、execute 25/25、gater 53/53、host 4/4、output 1/1、relayaddr 88/88、reservation 73/73、session 53/53、tls 2/2、watch 7/7；合计 448/448 全杀、0 存活、0 未覆盖（相对基线 442，session 47→53、+6；`p04r2-final-mut-*.log`）。
+- 全量门禁（每条 180 秒硬超时，均 exit 0）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...` 10 个包通过（`p04r2-full-gotest-7xay387m.log`）；sandbox 版本 10 个包通过（见上）；`go vet ./...` exit 0（`p04r2-full-vet-p6hklnv3.log`）；`go mod verify` all modules verified（`p04r2-full-mod-o9498moc.log`）；`gofmt -l .` 空（`p04r2-full-fmt-w58xao_o.log`）；`git diff --check` 与 `4ae7588..HEAD` diff check exit 0（`p04r2-full-diff-qg_yfhbc.log`、`p04r2-full-diff-commits-vybn7gic.log`）。
+  - `cargo test --locked --all-features` 43 项通过（30+5+3+5，`p04r2-full-rust-kd0ff78_.log`）；`cargo fmt --check` exit 0（`p04r2-full-rustfmt-59t988fs.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`p04r2-full-clippy-d4y6z6ru.log`）。
+- 独立黑盒自验（使用当前树新构建的服务与探针二进制）：
+  - `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS（`p04r2-full-leadwss-nt22nra9.log`）：listen 原始 `connstate_transport=tcp`、`connstate_security=/noise`；dial 原始 `connstate_transport=p2p-circuit`、`connstate_security=""`；`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`；输出无 payload marker、私钥或 voucher 原文（仅 `voucher_verified` 布尔字段），所有子进程 `reaped ... 0`。
+  - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（`p04r2-full-leadfinal-fok9zalg.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`p04r2-full-blackbox-5gsptajn.log`）。
+- 清理与约束：`.metrics/`、工作树 `target/`、临时 `/tmp/p04r2-lead-bin`、`/tmp/p04r2-dns-ev*`、sandbox profile/脚本已清理；保留 `.pipeline/tools/` 与共享主树 `target`；无残留进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。`scope_check.js` verdict clean（outOfScope 空）；最后完成进度单独提交后工作区干净。
