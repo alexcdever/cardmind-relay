@@ -498,3 +498,60 @@ func TestAddressBoundaryVariants(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnounceRejectsIPNumericHostsAndSpecialDomains(t *testing.T) {
+	valid := []string{
+		"/dns/relay.p04.example/tcp/443/tls/ws",
+		"/dns4/relay.p04.example/tcp/443/tls/ws",
+		"/dns6/relay.p04.example/tcp/443/tls/ws",
+		"/dns4/relay.example/tcp/443/tls/ws",
+		"/dns4/RELAY.P04.EXAMPLE/tcp/443/tls/ws",
+		"/dns4/relay123.p04.example/tcp/443/tls/ws",
+		"/dns4/a1-brand.p04.example/tcp/443/tls/ws",
+	}
+	for _, announce := range valid {
+		m := baseConfig(t)
+		m["announce"] = announce
+		if _, err := Load(writeJSON(t, configDir(t), m)); err != nil {
+			t.Fatalf("valid announce %s rejected: %v", announce, err)
+		}
+	}
+	invalid := []string{
+		"/dns/127.0.0.1/tcp/443/tls/ws",
+		"/dns4/127.0.0.1/tcp/443/tls/ws",
+		"/dns6/127.0.0.1/tcp/443/tls/ws",
+		"/dns/192.168.1.10/tcp/443/tls/ws",
+		"/dns/8.8.8.8/tcp/443/tls/ws",
+		"/dns/127.1/tcp/443/tls/ws",
+		"/dns/192.168.1/tcp/443/tls/ws",
+		"/dns/2130706433/tcp/443/tls/ws",
+		"/dns/0177.0.0.1/tcp/443/tls/ws",
+		"/dns/relay.123/tcp/443/tls/ws",
+		"/dns/relay.0/tcp/443/tls/ws",
+		"/dns/relay.p04.example./tcp/443/tls/ws",
+		"/dns4/relay.local/tcp/443/tls/ws",
+		"/dns4/RELAY.LOCAL/tcp/443/tls/ws",
+		"/dns4/relay.local./tcp/443/tls/ws",
+		"/dns4/relay.localhost/tcp/443/tls/ws",
+		"/dns4/relay.test/tcp/443/tls/ws",
+		"/dns4/relay.invalid/tcp/443/tls/ws",
+		"/dns4/relay.home.arpa/tcp/443/tls/ws",
+		"/dns4/relay.internal/tcp/443/tls/ws",
+		"/dns6/::1/tcp/443/tls/ws",
+	}
+	for _, announce := range invalid {
+		m := baseConfig(t)
+		m["announce"] = announce
+		if _, err := Load(writeJSON(t, configDir(t), m)); err == nil {
+			t.Fatalf("invalid announce %s accepted", announce)
+		}
+	}
+}
+
+func TestAnnounceValidationDoesNotResolveDNS(t *testing.T) {
+	m := baseConfig(t)
+	m["announce"] = "/dns4/relay.unresolvable-placeholder.example/tcp/443/tls/ws"
+	if _, err := Load(writeJSON(t, configDir(t), m)); err != nil {
+		t.Fatalf("syntactic public DNS name required external resolution: %v", err)
+	}
+}
