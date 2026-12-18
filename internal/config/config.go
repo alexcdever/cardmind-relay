@@ -377,20 +377,49 @@ func validatePublicDNS(addr ma.Multiaddr, code int) error {
 	if err != nil {
 		return errors.New("invalid announce DNS")
 	}
-	host = strings.ToLower(host)
+	return validateDomainName(strings.ToLower(host))
+}
+
+func validateDomainName(host string) error {
 	if len(host) > 253 || strings.HasSuffix(host, ".") {
 		return errors.New("announce DNS shape invalid")
 	}
+	if net.ParseIP(host) != nil {
+		return errors.New("announce DNS must not be an IP")
+	}
 	labels := strings.Split(host, ".")
-	if len(labels) < 2 || isPrivateTLD(labels[len(labels)-1]) {
+	if len(labels) < 2 || invalidTLD(labels[len(labels)-1]) {
 		return errors.New("announce DNS must be public")
 	}
+	return validateDNSLabels(labels)
+}
+
+func invalidTLD(tld string) bool {
+	if isPrivateTLD(tld) {
+		return true
+	}
+	return isAllDigits(tld)
+}
+
+func validateDNSLabels(labels []string) error {
 	for _, label := range labels {
 		if !dnsLabelPattern.MatchString(label) {
 			return errors.New("announce DNS label invalid")
 		}
 	}
 	return nil
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func isPrivateTLD(tld string) bool {
