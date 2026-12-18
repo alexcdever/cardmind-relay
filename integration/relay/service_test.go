@@ -29,12 +29,20 @@ func freeLoopbackPort(t *testing.T) int {
 
 func writeStrictConfig(t *testing.T, dir string, wsPort, mgmtPort int, keyPath string, peers []string) string {
 	t.Helper()
+	return writeStrictConfigWithLimits(t, dir, wsPort, mgmtPort, keyPath, peers, nil)
+}
+
+func writeStrictConfigWithLimits(t *testing.T, dir string, wsPort, mgmtPort int, keyPath string, peers []string, limits map[string]any) string {
+	t.Helper()
 	cfg := map[string]any{
 		"listen":            fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws", wsPort),
 		"announce":          "/dns/relay.p04.example/tcp/443/tls/ws",
 		"key_file":          keyPath,
 		"management_listen": fmt.Sprintf("127.0.0.1:%d", mgmtPort),
 		"allowed_peers":     peers,
+	}
+	if limits != nil {
+		cfg["limits"] = limits
 	}
 	body, err := json.Marshal(cfg)
 	if err != nil {

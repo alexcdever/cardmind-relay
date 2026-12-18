@@ -17,7 +17,9 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	libp2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
 	ma "github.com/multiformats/go-multiaddr"
@@ -36,6 +38,11 @@ func freePort(t *testing.T) int {
 
 func testConfig(t *testing.T, wsPort, mgmtPort int) (config.Config, identity.Identity) {
 	t.Helper()
+	return testConfigLimits(t, wsPort, mgmtPort, nil)
+}
+
+func testConfigLimits(t *testing.T, wsPort, mgmtPort int, limits map[string]any) (config.Config, identity.Identity) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,9 +55,22 @@ func testConfig(t *testing.T, wsPort, mgmtPort int) (config.Config, identity.Ide
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"listen":"/ip4/127.0.0.1/tcp/%d/ws","announce":"/dns/relay.p04.example/tcp/443/tls/ws","key_file":%q,"management_listen":"127.0.0.1:%d","allowed_peers":[%q]}`, wsPort, keyPath, mgmtPort, id.ID.String())
+	cfgMap := map[string]any{
+		"listen":            fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws", wsPort),
+		"announce":          "/dns/relay.p04.example/tcp/443/tls/ws",
+		"key_file":          keyPath,
+		"management_listen": fmt.Sprintf("127.0.0.1:%d", mgmtPort),
+		"allowed_peers":     []string{id.ID.String()},
+	}
+	if limits != nil {
+		cfgMap["limits"] = limits
+	}
+	body, err := json.Marshal(cfgMap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfgPath := filepath.Join(dir, "relay.json")
-	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(cfgPath)
@@ -180,14 +200,8 @@ func TestServiceRejectsBusyPorts(t *testing.T) {
 	})
 }
 
-func TestServiceDisablesPingProtocol(t *testing.T) {
-	wsPort, mgmtPort := freePort(t), freePort(t)
-	cfg, id := testConfig(t, wsPort, mgmtPort)
-	svc := New(cfg, id)
-	if err := svc.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer svc.Close()
+func newClientHost(t *testing.T) libp2pHost {
+	t.Helper()
 	priv, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -204,8 +218,17 @@ func TestServiceDisablesPingProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client host: %v", err)
 	}
-	defer client.Close()
-	addr, err := ma.NewMultiaddr(fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws/p2p/%s", wsPort, id.ID))
+	t.Cleanup(func() { _ = client.Close() })
+	return libp2pHost{client}
+}
+
+type libp2pHost struct {
+	host.Host
+}
+
+func relayPeerInfo(t *testing.T, wsPort int, id peer.ID) peer.AddrInfo {
+	t.Helper()
+	addr, err := ma.NewMultiaddr(fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/ws/p2p/%s", wsPort, id))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,14 +236,72 @@ func TestServiceDisablesPingProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return *ai
+}
+
+func TestServiceDisablesPingProtocol(t *testing.T) {
+	wsPort, mgmtPort := freePort(t), freePort(t)
+	cfg, id := testConfig(t, wsPort, mgmtPort)
+	svc := New(cfg, id)
+	if err := svc.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer svc.Close()
+	client := newClientHost(t)
+	ai := relayPeerInfo(t, wsPort, id.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := client.Connect(ctx, *ai); err != nil {
+	if err := client.Connect(ctx, ai); err != nil {
 		t.Fatalf("connect to relay: %v", err)
 	}
 	stream, err := client.NewStream(ctx, id.ID, "/ipfs/ping/1.0.0")
 	if err == nil {
 		_ = stream.Reset()
 		t.Fatal("relay answered ping protocol, want it disabled")
+	}
+}
+
+func TestServiceEnforcesConnectionLimit(t *testing.T) {
+	wsPort, mgmtPort := freePort(t), freePort(t)
+	cfg, id := testConfigLimits(t, wsPort, mgmtPort, map[string]any{
+		"max_connections":  1,
+		"max_streams":      32,
+		"max_memory_bytes": 16 << 20,
+	})
+	svc := New(cfg, id)
+	if err := svc.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer svc.Close()
+	clientA := newClientHost(t)
+	clientB := newClientHost(t)
+	ai := relayPeerInfo(t, wsPort, id.ID)
+	ctxA, cancelA := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelA()
+	if err := clientA.Connect(ctxA, ai); err != nil {
+		t.Fatalf("first connection: %v", err)
+	}
+	ctxB, cancelB := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelB()
+	if err := clientB.Connect(ctxB, ai); err == nil {
+		t.Fatal("second connection succeeded despite max_connections=1")
+	}
+	_ = clientA.Network().ClosePeer(id.ID)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		clientB.Network().(*swarm.Swarm).Backoff().Clear(id.ID)
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		err := clientB.Connect(ctx, ai)
+		cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("second connection did not recover after first closed: %v", err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if svc.Metrics().Render(cfg.Limits) == "" {
+		t.Fatal("empty metrics render")
 	}
 }
