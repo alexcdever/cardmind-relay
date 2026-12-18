@@ -1,1 +1,57 @@
-# systemd unit template placeholder; completed in the systemd acceptance slice.
+# systemd unit template for the Go libp2p circuit relay (cardmind-relay-go).
+#
+# This is a template only; the repository does not install or start it.
+# Install, verification and rollback commands are in docs/go-relay-deploy.md.
+# The legacy Rust iroh relay unit and its configuration are kept untouched.
+#
+# Resource budget for a 1 vCPU / 957 MiB host with ~320 MiB free headroom:
+# measured RSS is about 24 MiB. GOMEMLIMIT=48MiB plus systemd MemoryHigh=64M
+# and MemoryMax=96M keep the Go relay (default libp2p max_memory_bytes=32 MiB)
+# inside that headroom without competing with existing services.
+
+[Unit]
+Description=cardmind-relay-go — restricted libp2p Circuit Relay v2 (loopback WebSocket 3341)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cardmind-relay
+Group=cardmind-relay
+WorkingDirectory=/
+ExecStart=/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json
+Environment=GOMEMLIMIT=48MiB
+Environment=GOMAXPROCS=1
+LimitCORE=0
+LimitNOFILE=32768
+TasksMax=128
+MemoryHigh=64M
+MemoryMax=96M
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+# Hardening: dedicated non-root account, no capabilities, read-only system.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+UMask=0077
+ReadOnlyPaths=/etc/cardmind-relay-go /var/lib/cardmind-relay-go
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cardmind-relay-go
+
+[Install]
+WantedBy=multi-user.target
