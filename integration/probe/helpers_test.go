@@ -186,33 +186,42 @@ func (b *lockedBuffer) String() string {
 }
 
 type proc struct {
-	cmd     *exec.Cmd
-	stdout  *lockedBuffer
-	stderr  *lockedBuffer
-	lines   chan string
-	done    chan error
-	once    sync.Once
-	workDir string
-	tmpDir  string
+	cmd        *exec.Cmd
+	stdout     *lockedBuffer
+	stderr     *lockedBuffer
+	lines      chan string
+	done       chan error
+	stdoutDone chan struct{}
+	once       sync.Once
+	workDir    string
+	tmpDir     string
 }
 
 func startProc(t *testing.T, bin string, env []string, args ...string) *proc {
 	t.Helper()
 	p := &proc{
-		stdout: &lockedBuffer{},
-		stderr: &lockedBuffer{},
-		lines:  make(chan string, 64),
-		done:   make(chan error, 1),
+		stdout:     &lockedBuffer{},
+		stderr:     &lockedBuffer{},
+		lines:      make(chan string, 64),
+		done:       make(chan error, 1),
+		stdoutDone: make(chan struct{}),
 	}
 	p.workDir = t.TempDir()
 	p.tmpDir = t.TempDir()
 	p.cmd = exec.Command(bin, args...)
 	p.cmd.Dir = p.workDir
-	if env != nil {
-		p.cmd.Env = env
-	} else {
-		p.cmd.Env = append(os.Environ(), "TMPDIR="+p.tmpDir)
+	baseEnv := env
+	if baseEnv == nil {
+		baseEnv = os.Environ()
 	}
+	filtered := make([]string, 0, len(baseEnv)+1)
+	for _, kv := range baseEnv {
+		if strings.HasPrefix(kv, "TMPDIR=") {
+			continue
+		}
+		filtered = append(filtered, kv)
+	}
+	p.cmd.Env = append(filtered, "TMPDIR="+p.tmpDir)
 	pr, pw := io.Pipe()
 	p.cmd.Stdout = pw
 	p.cmd.Stderr = p.stderr
@@ -230,10 +239,13 @@ func startProc(t *testing.T, bin string, env []string, args ...string) *proc {
 			}
 		}
 		_ = pr.Close()
+		close(p.stdoutDone)
 	}()
 	go func() {
-		p.done <- p.cmd.Wait()
+		err := p.cmd.Wait()
 		_ = pw.Close()
+		<-p.stdoutDone
+		p.done <- err
 	}()
 	t.Cleanup(func() { p.stop(t) })
 	return p
@@ -361,6 +373,63 @@ func keygenIdentity(t *testing.T, bin, dir, name string) (string, string, []byte
 		t.Fatalf("read %s key: %v", name, err)
 	}
 	return keyPath, id, data
+}
+
+func assertEmptyDir(t *testing.T, dir, label string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s dir %s: %v", label, dir, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("%s dir %s is not empty: %v", label, dir, entries)
+	}
+}
+
+func probeEnvWithBogusProxies() []string {
+	env := []string{}
+	for _, kv := range os.Environ() {
+		key := strings.SplitN(kv, "=", 2)[0]
+		switch strings.ToUpper(key) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env,
+		"HTTP_PROXY=http://127.0.0.1:1",
+		"http_proxy=http://127.0.0.1:1",
+		"HTTPS_PROXY=http://127.0.0.1:1",
+		"https_proxy=http://127.0.0.1:1",
+		"ALL_PROXY=socks5://127.0.0.1:1",
+		"all_proxy=socks5://127.0.0.1:1",
+	)
+	return env
+}
+
+func parseAllJSONLines(t *testing.T, stdout, label string) []map[string]any {
+	t.Helper()
+	out := []map[string]any{}
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			t.Fatalf("%s stdout line is not JSON: %q: %v", label, line, err)
+		}
+		out = append(out, obj)
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s stdout has no JSON lines", label)
+	}
+	return out
+}
+
+func lastJSONResult(t *testing.T, stdout, label string) map[string]any {
+	t.Helper()
+	lines := parseAllJSONLines(t, stdout, label)
+	return lines[len(lines)-1]
 }
 
 func serviceMetrics(t *testing.T, port int) map[string]int64 {
