@@ -135,6 +135,14 @@ SUM_SHA_BEFORE=$(sha256_file go.sum)
 log "verifying Go module checksums"
 go mod verify >&2
 
+build_binary() {
+  local goos=$1
+  local goarch=$2
+  local pkg=$3
+  local out=$4
+  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$out" "$pkg" >&2
+}
+
 log "building release binaries"
 RELEASE_ROOT=$(mktemp -d /tmp/cardmind-relay-release.XXXXXX)
 chmod 0700 "$RELEASE_ROOT"
@@ -146,12 +154,9 @@ mkdir -p \
   "$RELEASE_ROOT/deploy/nginx" \
   "$RELEASE_ROOT/docs"
 
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath \
-  -o "$RELEASE_ROOT/bin/linux-amd64/cardmind-relay" ./cmd/cardmind-relay >&2
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath \
-  -o "$RELEASE_ROOT/bin/linux-amd64/relay-probe" ./cmd/relay-probe >&2
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -mod=readonly -trimpath \
-  -o "$RELEASE_ROOT/bin/darwin-arm64/relay-probe" ./cmd/relay-probe >&2
+build_binary linux amd64 ./cmd/cardmind-relay "$RELEASE_ROOT/bin/linux-amd64/cardmind-relay"
+build_binary linux amd64 ./cmd/relay-probe "$RELEASE_ROOT/bin/linux-amd64/relay-probe"
+build_binary darwin arm64 ./cmd/relay-probe "$RELEASE_ROOT/bin/darwin-arm64/relay-probe"
 
 MOD_SHA_AFTER=$(sha256_file go.mod)
 SUM_SHA_AFTER=$(sha256_file go.sum)

@@ -277,8 +277,8 @@ func checkBinaryBuildInfo(t *testing.T, path, wantOS, wantArch, head string) {
 	if got := settings["CGO_ENABLED"]; got != "0" {
 		t.Fatalf("%s CGO_ENABLED = %q, want 0", path, got)
 	}
-	if got := settings["-trimpath"]; got != "" && got != "true" {
-		t.Fatalf("%s -trimpath setting = %q", path, got)
+	if got := settings["-trimpath"]; got != "true" {
+		t.Fatalf("%s -trimpath setting = %q, want true", path, got)
 	}
 	if got := settings["-mod"]; got != "" && got != "readonly" {
 		t.Fatalf("%s -mod setting = %q", path, got)
@@ -483,6 +483,9 @@ func TestPackageReleaseDomainValidation(t *testing.T) {
 	if _, err := os.Stat(first); err != nil {
 		t.Fatalf("first release dir disappeared: %v", err)
 	}
+	assertReleaseConfig(t, first, "relay.example.com")
+	verifySHA256SUMS(t, first)
+	assertReleasePermissions(t, first)
 	assertReleaseConfig(t, second, "alt.relay.example.com")
 	head := gitHead(t)
 	assertBuildRevisionAndInfo(t, second, head, "alt.relay.example.com")
