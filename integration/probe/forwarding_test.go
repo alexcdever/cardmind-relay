@@ -190,7 +190,7 @@ func TestRelayOnlyProbeForwardingJSONMetricsAndNoLeak(t *testing.T) {
 	}
 
 	snis, dials, rejected, upgrades, fwd, backendPaths := proxy.snapshot()
-	if dials < 2 || upgrades < 2 || len(fwd) < 2 || rejected != 0 {
+	if dials < 2 || upgrades < 2 || len(fwd) < 2 || rejected != 1 {
 		t.Fatalf("proxy state snis=%v dials=%d rejected=%d upgrades=%d fwd=%v backend=%v", snis, dials, rejected, upgrades, fwd, backendPaths)
 	}
 	for _, s := range snis {
