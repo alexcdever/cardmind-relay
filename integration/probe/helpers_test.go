@@ -362,3 +362,34 @@ func keygenIdentity(t *testing.T, bin, dir, name string) (string, string, []byte
 	}
 	return keyPath, id, data
 }
+
+func serviceMetrics(t *testing.T, port int) map[string]int64 {
+	t.Helper()
+	url := fmt.Sprintf("http://127.0.0.1:%d/metrics", port)
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		t.Fatalf("get metrics: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read metrics: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics status = %d body=%q", resp.StatusCode, body)
+	}
+	out := map[string]int64{}
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		var value int64
+		if _, err := fmt.Sscan(fields[1], &value); err != nil {
+			continue
+		}
+		out[fields[0]] = value
+	}
+	return out
+}
