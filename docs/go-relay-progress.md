@@ -6,7 +6,7 @@
 
 | 轮次 | 内容 | 状态 |
 |---|---|---|
-| p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核二轮：身份种子/公钥一致性校验、管理接口 HEAD 405） | 进行中 |
+| p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核二轮：身份种子/公钥一致性校验、管理接口 HEAD 405） | 已完成 |
 | p04-probe | 分机验收工具与反向代理实测 | 未开始 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
@@ -21,10 +21,10 @@
 | 复核轮：公告 DNS 拒绝 IP 字面量、数字末标签/数字主机与简写、尾点、非法/空标签及 `.local` 等特殊域，纯语法不外部解析（真实 serve 入口先红后绿） | 本轮实现自验 | 已完成 |
 | 复核轮：反代共享 IP 默认仅 8 预留说明（默认 `max_reservations_per_ip=8`，反代后客户端共享代理 IP 回环，仅 8 个预留；p04-probe/部署须显式评估调高） | 本轮实现自验 | 已完成 |
 | 复核轮：结构判据、全量门禁、黑盒自检与完成进度单独提交 | 本轮实现自验 | 已完成 |
-| 复核二轮：开始计划/进度单独提交（重开 p04-relay 进行中） | 本轮实现自验 | 进行中 |
-| 复核二轮：身份文件种子与公钥一致性、非规范编码校验（真实 CLI 先红后绿；坏身份正常非零退出；重启成功对照） | 本轮实现自验 | 未开始 |
-| 复核二轮：管理接口仅 GET，HEAD 及非 GET 返回 405（真实 HTTP 请求先红后绿） | 本轮实现自验 | 未开始 |
-| 复核二轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 未开始 |
+| 复核二轮：开始计划/进度单独提交（重开 p04-relay 进行中） | 本轮实现自验 | 已完成 |
+| 复核二轮：身份文件种子与公钥一致性、非规范编码校验（真实 CLI 先红后绿；坏身份正常非零退出；重启成功对照） | 本轮实现自验 | 已完成 |
+| 复核二轮：管理接口仅 GET，HEAD 及非 GET 返回 405（真实 HTTP 请求先红后绿） | 本轮实现自验 | 已完成 |
+| 复核二轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 已完成 |
 | 分机验收工具与反向代理实测 | 后续核验（p04-probe） | 未开始 |
 | 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
@@ -64,12 +64,33 @@
 
 ## 6. 边界与后续核验
 
-- 已验证：本机回环真实独立进程与真实仅 WebSocket、Noise 安全层 host；预留公告/voucher/白名单、受限连接、Noise 加密双向逐字节、分方向转发字节计数与合计一致、数据阶段预留指标不变、无 payload/票据/私钥日志或落盘；超额预留/并发/流量/时长/连接上限有界并恢复；中继 host 主动外拨被 ConnectionGater 拒绝；公告拒绝 IP/数字主机/简写/尾点/特殊域且不做外部解析；旧 Rust 43 项全绿。
+- 已验证：本机回环真实独立进程与真实仅 WebSocket、Noise 安全层 host；预留公告/voucher/白名单、受限连接、Noise 加密双向逐字节、分方向转发字节计数与合计一致、数据阶段预留指标不变、无 payload/票据/私钥日志或落盘；超额预留/并发/流量/时长/连接上限有界并恢复；中继 host 主动外拨被 ConnectionGater 拒绝；公告拒绝 IP/数字主机/简写/尾点/特殊域且不做外部解析；身份种子/内嵌公钥不一致与非规范编码失败关闭且正常非零退出；管理接口 HEAD 等非 GET 返回 405 且 Allow 仅 GET；旧 Rust 43 项全绿。
 - 未声称/未覆盖：不抓线字节、不读进程内存、不做内核/磁盘取证；不覆盖真实双异网、公网 DNS/TLS 终止、反向代理实测、长期运行与部署后验证；外部未部署、未验证，留给 p04-probe、p04-release 与外部核验。
 - 约束遵守：只动原 scope；未改 CardMind、许可服务、旧 Rust/旧文档内容、主机配置与 reviewer.md；未连接生产或外部测试；未 push；本地历史重排原因、旧尖端与旧证据如实记录于 executor.md。
 
 ## 7. 复核二轮（身份完整性与 HEAD 拒绝）
 
-- 状态：进行中。
-- 回放审阅发现：0600 身份文件仅改种子字节（第 5 字节）仍可启服；管理接口 HEAD 返回 200 与“仅 GET”不符。
-- 本轮要求：每项先真实入口失败测试单独提交，再最小实现转绿，补测/重构；开始与完成进度分别单独提交；结构工具完整基线与改后实测；全部命令 180 秒硬超时；不改写历史。
+- 状态：已完成。
+- 第三轮独审反馈：0600 身份文件仅改种子字节（第 5 字节）后公钥不变仍可启服；管理接口 HEAD 返回 200 与“仅 GET”不符。
+- 开始提交（单独）：计划重开 `8cd5694`；进度重开 `5d010e7`。
+- 身份修复（验收标准 1）：
+  - 红 `c81f294`：真实 CLI 测试 `TestIdentityServeRejectsTamperedKeyAndRestartsWithValidKey` 验证 0600 文件种子第 5 字节翻转、内嵌公钥末字节翻转后 serve 仍持续运行超过 3 秒（超时判拒启失败），日志 `f2-id-red-ypmfy1xm.log`。
+  - 绿 `0070717`：解析后重算 Ed25519 规范 protobuf 编码并比对输入，同时由种子重推公钥并与内嵌公钥/私钥尾段核对，不一致或非规范内容拒绝且错误不含密钥；坏身份进程正常非零退出，恢复原身份后连续两次 serve 启动/重启同 PeerID 并 SIGTERM exit 0；日志 `f2-id-green-4mnef9iu.log`、`f2-id-unit-lre2iymc.log`。
+  - 重构/补测 `2feae40`：拆分规范编码与公钥一致性校验；`internal/identity` 增加冗余公钥回显（96 字节）与 protobuf 字段重排拒绝用例；日志 `f2-id-refactor-unit-ktanolcw.log`、`f2-id-refactor-int-ypboqv3n.log`。
+- 管理接口修复（验收标准 3）：
+  - 红 `50c0bbf`：真实 serve HTTP 测试 `TestManagementEndpointsRejectNonGETIncludingHEAD` 在 `HEAD /healthz` 收到 200 而期望 405，日志 `f2-head-red-ubbvwgcq.log`。
+  - 绿 `1b476f5`：仅 GET 守卫，HEAD/POST/PUT/DELETE/OPTIONS/PATCH 返回 405 且仅声明 `Allow: GET`，未知路径 404；日志 `f2-head-green-nlgyddze.log`、`f2-head-unit-bfhbmthj.log`。
+  - 重构/补测 `c303b98`：化简 GET 守卫并在单元测试参数化覆盖 HEAD 等方法与 Allow 头；日志 `f2-head-refactor-unit-f8mp8loz.log`、`f2-head-refactor-int-cyixkp8_.log`。
+- 现状文档：`2d0836c` 更新 `docs/go-relay.md` 身份完整性校验与管理方法策略。
+- 结构判据（所有命令经 `/tmp/p04-lead.oBJofknR/run`，180 秒硬超时；工具版本不变）：
+  - 命令：`crapper --threshold 9.99 internal cmd`；`dryer --threshold 0.8 internal cmd`；`mutator --no-coverage --mutate-all --max-workers 4 --timeout-factor 2 --test-command "go test -mod=readonly -count=1 -timeout=30s <包>" <实现文件>` 逐文件运行 11 个实现文件。
+  - 改前完整基线（4251452/5d010e7）：crapper exit 0，最差 8.2（`f2-base-crap-gim55rjd.log`）；dryer exit 0 无重复（`f2-base-dry-ire0m5yn.log`）；mutator 全 100% 零存活零未覆盖：config 136/136、identity 45/45、metrics 12/12、handler 0、acl 1/1、directional 5/5、gater 6/6、resources 0、service 8/8、tracer 2/2、main 26/26，合计 241/241（`f2-base-mut-*.log`）。
+  - 身份最小实现后基线（0070717）：crapper exit 0，最差 9.5（`validateEd25519Material` CC8 71.4%；`f2-idbase-crap-76pf6zco.log`）；dryer exit 0 无重复；mutator identity 53/56、3 存活（`|| -> &&`，`f2-idbase-mut-identity-ckzeai46.log`）。
+  - 身份重构后（2feae40）：crapper exit 0 最差 8.2（`f2-idref-crap-4_9bgvlp.log`）；mutator identity 53/53、100%、零存活零未覆盖（`f2-idref-mut-identity-63uji4c1.log`）。
+  - 管理最小实现后基线（1b476f5）：crapper/dryer exit 0；mutator handler 1/1、100%（`f2-headbase-crap-21_ebz6_.log`、`f2-headbase-dry-wwa8x6tx.log`、`f2-headbase-mut-handler-n_qjeyl_.log`）。
+  - 最终（c303b98）：crapper exit 0 最差 8.2（`f2-final-crap-559y_ejc.log`）；dryer exit 0 无重复（`f2-final-dry-_erwo9ol.log`）；mutator 全部 100% 零存活零未覆盖：config 136/136、identity 53/53、metrics 12/12、handler 1/1、acl 1/1、directional 5/5、gater 6/6、resources 0、service 8/8、tracer 2/2、main 26/26，合计 250/250（`f2-final-mut-*.log`）。
+- 全量门禁（`bash /tmp/p04-lead.oBJofknR/full fix4`，每条 180 秒硬超时）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...` exit 0，7 包全通过（`fix4-go-ea85wmcg.log`）；`go vet ./...` exit 0（`fix4-vet-p_6n7ik5.log`）；`go mod verify` all modules verified（`fix4-mod-u7y4senf.log`）；`gofmt -l` 空（`fix4-fmt-k8jqu8fv.log`）；`git diff --check` exit 0（`f2-diff-check-ppcjkfn4.log`）。
+  - `cargo test --locked --all-features` 43 项通过（30+5+3+5、无跳过；`fix4-rust-0fkehpy_.log`）；`cargo fmt --check` exit 0（`fix4-rustfmt-rpa0b56q.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`fix4-clippy-iz7d54t_.log`）。
+- 独立黑盒：构建二进制 `f2-build-p_n13kfb.log`；`python3 /tmp/p04-lead.oBJofknR/lead-check.py /tmp/p04-relay-blackbox/cardmind-relay` PASS（坏身份 seed byte 5 与末字节均正常非零退出、恢复重启、DNS/allowlist、HEAD 405、SIGTERM 与敏感值不泄漏；`f2-leadcheck-0a64f3eh.log`）；`/tmp/p04-relay-blackbox` 驱动 `BLACKBOX PASS ALL`（`f2-blackbox-d3koyxjy.log`）。
+- 约束：不改写既有历史；只动原 scope；未改 CardMind、许可服务、旧 Rust/旧文档内容、主机配置、task.md 与 reviewer.md；未 push/部署/外测。
