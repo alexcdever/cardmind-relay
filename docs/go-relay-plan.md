@@ -15,7 +15,7 @@
 | 轮次 | 内容 | 状态 |
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、自动化验收测试、结构判据与文档（复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
-| p04-probe | 分机验收工具与反向代理实测（P0-4 本地支撑；外部跨网核验仍不在本轮；返修轮进行中） | 进行中 |
+| p04-probe | 分机验收工具与反向代理实测（P0-4 本地支撑；外部跨网核验仍不在本轮；含返修轮） | 已完成 |
 | p04-release | 打包、部署模板与运维说明 | 未开始 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测 | 未开始 |
 
@@ -71,7 +71,7 @@
 
 ### 7.1 目标、范围与 P0-4 绑定
 
-状态：进行中（复开返修：保留原始 `ConnState` 字段与断线监听的关闭通道语义；仅本机回环与本地等效反代验收；CardMind P0-4 第 6 项外部跨网核验仍未开始，不由本轮关闭）。
+状态：已完成（含复开返修：保留原始 `ConnState` 字段与断线监听的关闭通道语义；仅本机回环与本地等效反代验收；CardMind P0-4 第 6 项外部跨网核验仍未开始，不由本轮关闭）。
 
 本轮对应 CardMind `docs/go-rewrite-plan.md` 的 `P0-4`（libp2p 两真实进程、强制 Circuit Relay v2、失败回退与断线恢复）的本地支撑：在仓库根用 Go 构建 `cmd/relay-probe`，以显式 WSS multiaddr 连接指定中继，在两个独立进程之间执行一次无直连、无发现、无代理绕行的受限中继双向合成数据验证，并验证标准 WSS 反代等效场景（本机 TLS 终止 + 精确根路径 `/` Upgrade 代理）。本轮只提供本机回环等效证据，**不关闭** P0-4 第 6 项外部跨网验证；CardMind 文档与代码不修改。
 
@@ -107,10 +107,10 @@
 - 结构判据工具与 p04-relay 相同：`.pipeline/tools/` 并排 crapper `fdd0c01387e4211c74b23c2cdd11c06d90883838`、dryer `ad371d460854b937039410d2c3889a4da94a753a`、mutator `264dc965fa79b60942018143e7e323b517635a69`；Python 3.15 `.venv` 实体目录、`tree-sitter-language-pack<2`（1.29.0）；工具源码/.venv/.metrics 不进提交，`.metrics` 结束清理。crapper CRAP < 10、dryer 相似度 < 0.8 无候选、mutator 0 存活 0 未覆盖；基线与改后数值记入 `.pipeline/progress.md` 与进度台账。
 - 全量门禁每条 180 秒硬超时；Go test/vet/mod verify/gofmt；Rust 43 项 + fmt + clippy；独立黑盒自检；最终 `git status` 干净。
 
-### 7.6 返修轮计划（复开进行中）
+### 7.6 返修轮记录（已完成）
 
-状态：进行中。`task.md` 任务描述不变，验收标准不放宽；仅修复独立审查发现的两处输出与测试覆盖问题，并补齐原始事实字段与断线通道的测试。
+状态：已完成。`task.md` 任务描述不变，验收标准不放宽；仅修复独立审查发现的两处输出与测试覆盖问题，并补齐原始事实字段与断线通道的测试。
 
 1. **原始 `ConnState` 字段**：`Outcome`/`ResultEvent` 增加从 `Conn.ConnState()` 原样复制的 `connstate_transport` 与 `connstate_security`，保留现有 `transport:"p2p-circuit"`、`security:"/noise"` 字段名称与含义。文档明确 `transport` 是经 multiaddr 与 `ConnState` 验证的逻辑电路路径，`security` 是 host 仅 Noise 配置并由入站安全状态验证的协商配置；原始字段是权威实测，不能把出站逻辑 `security` 冒称 outbound 原始 `ConnState.Security`。先增加序列化与真实两端字段测试并单独提交红测试（旧输出因缺字段真实失败），再最小实现与重构分别单独提交；实际两端应分别报告原始字段 `tcp`/`/noise`（listen）与 `p2p-circuit`/空（dial）。
 2. **断线监听通道关闭语义**：`WatchRelayDisconnect` 的通知通道改为无缓冲并在收到匹配断线事件时 `close(lost)`，取消、非 relay 事件与订阅关闭不假报断线，订阅关闭不泄漏。先提交真实失败测试（收到事件后读取返回 `ok=false`、无消费者时也能退出且不阻塞、取消/非 relay 事件不关闭），再实现绿与重构分别单独提交；重新运行 `watch.go` 变异测试要求 0 存活 0 未覆盖。
-3. **验证与记录**：先记录本轮开始前作用域 `cmd/relay-probe internal/probe` 的 crapper/dryer/mutator 完整基线，每条改动后重测；最终严格 CRAP < 10、dryer `--threshold 0.8` 无重复、mutator `--no-coverage --mutate-all` 0 存活 0 未覆盖（所有目标 Go 文件逐文件运行）。全量 Go/Rust 门禁、格式/静态检查、独立黑盒与本机 WSS 反代驱动自验；完成后单独提交完成进度，工作区干净。
+3. **验证与记录**：本轮开始前作用域 `cmd/relay-probe internal/probe` 的 crapper/dryer/mutator 完整基线已记录（crapper 最差 8.1、dryer 无重复、mutator 442 sites 中 441 杀死 1 存活 0 未覆盖），每条改动后重测；最终严格 CRAP < 10、dryer `--threshold 0.8` 无重复、mutator `--no-coverage --mutate-all` 442/442 杀死、0 存活 0 未覆盖（所有目标 Go 文件逐文件运行）。全量 Go/Rust 门禁、格式/静态检查、独立黑盒与本机 WSS 反代驱动自验均通过；完成进度在 `docs/go-relay-progress.md` 第 10 节与最后单独提交记录。
