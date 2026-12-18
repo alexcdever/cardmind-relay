@@ -1,6 +1,6 @@
 # cardmind-relay
 
-> **实现状态说明（Go 新版与旧版 Rust 并存）**：仓库保留旧版 Rust iroh-relay 实现（本文其余旧说明、`cargo` 命令、`config/*.toml`、`deploy/`、`Dockerfile`、`docs/protocol.md`、`docs/self-host.md` **仅适用于旧版 Rust 实现**，均按原样保留，不代表 Go 新版行为）。新版 Go 受限 libp2p Circuit Relay v2 服务入口为 `go build -o <临时文件> ./cmd/cardmind-relay`，当前现状、配置、边界见 [`docs/go-relay.md`](docs/go-relay.md)；三轮计划与进度见 [`docs/go-relay-plan.md`](docs/go-relay-plan.md) 与 [`docs/go-relay-progress.md`](docs/go-relay-progress.md)。Go 新版目前仅完成本机回环实现自验，尚未部署，真实双异网未验证。
+> **实现状态说明（Go 新版与旧版 Rust 并存）**：仓库保留旧版 Rust iroh-relay 实现（本文其余旧说明、`cargo` 命令、`config/*.toml`、`deploy/`、`Dockerfile`、`docs/protocol.md`、`docs/self-host.md` **仅适用于旧版 Rust 实现**，均按原样保留，不代表 Go 新版行为）。新版 Go 受限 libp2p Circuit Relay v2 服务入口为 `go build -o <临时文件> ./cmd/cardmind-relay`，当前现状、配置、边界见 [`docs/go-relay.md`](docs/go-relay.md)；分机验收工具入口为 `go build -mod=readonly -o <临时文件> ./cmd/relay-probe`，用法、分机顺序、输出字段、失败边界与旧纯 TCP `p04node` 改造清单见 [`docs/go-relay-probe.md`](docs/go-relay-probe.md)；三轮计划与进度见 [`docs/go-relay-plan.md`](docs/go-relay-plan.md) 与 [`docs/go-relay-progress.md`](docs/go-relay-progress.md)。Go 新版目前仅完成本机回环与本地等效反代自验，尚未部署，真实双异网未验证。
 
 Pure forwarding relay for [CardMind](https://github.com/alexcdever) E2EE sync,
 built on [iroh-relay](https://github.com/n0-computer/iroh) 1.4.x.
