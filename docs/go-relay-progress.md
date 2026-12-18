@@ -1,6 +1,6 @@
 # Go 受限中继进度台账（p04）
 
-> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay` 已完成；当前轮次为 `p04-probe`（分机验收工具与 WSS 反代等效实测，已完成；含返修轮与返修轮二，仅本地验收）。外部部署与真实双异网核验不在本轮，P0-4 外部跨网项仍未开始。
+> 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay`、`p04-probe` 与 `p04-release` 已完成（`p04-release` 仅本机脚本/模板/文档与本机同源实测，不是实际部署；含探针私钥目录属主命令修正）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。
 
 ## 1. 三轮状态
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | p04-relay | 受限 Go 中继服务实现、验收测试、结构判据与文档（含复核三轮：公告保留用途域拒绝与配置错误信息不回显字段名） | 已完成 |
 | p04-probe | 分机验收工具与反向代理实测（本机等效；P0-4 外部跨网项仍未开始；含返修轮与返修轮二） | 已完成 |
-| p04-release | 打包、部署模板与运维说明 | 未开始 |
+| p04-release | 打包、部署模板与运维说明 | 已完成 |
 | 外部核验 | 真实双异网、公网部署与外部中继实测（外部未部署、未验证） | 未开始 |
 
 ## 2. p04-relay 条目与状态
@@ -30,7 +30,7 @@
 | 复核三轮：配置错误信息不回显未知/重复字段名等用户输入（真实 serve CLI 先红后绿且主动非零非超时） | 本轮实现自验 | 已完成 |
 | 复核三轮：文档修正、结构判据基线与改后实测、全量门禁与黑盒自检、完成进度单独提交 | 本轮实现自验 | 已完成 |
 | 分机验收工具与反向代理实测 | 后续核验（p04-probe，仅本机等效） | 已完成 |
-| 打包、部署模板与说明 | 后续核验（p04-release） | 未开始 |
+| 打包、部署模板与说明 | 后续核验（p04-release，仅本机脚本/模板/文档验收） | 已完成 |
 | 真实双异网、公网部署与外部中继验证 | 后续核验（外部） | 未开始 |
 
 ## 3. 红绿链（重排后的当前分支链）
@@ -210,3 +210,22 @@
   - `/tmp/p04-lead.oBJofknR/lead-wss.py` PASS（`p04r2-full-leadwss-nt22nra9.log`）：listen 原始 `connstate_transport=tcp`、`connstate_security=/noise`；dial 原始 `connstate_transport=p2p-circuit`、`connstate_security=""`；`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`；输出无 payload marker、私钥或 voucher 原文（仅 `voucher_verified` 布尔字段），所有子进程 `reaped ... 0`。
   - `/tmp/p04-lead.oBJofknR/lead-final-check.py` PASS（`p04r2-full-leadfinal-fok9zalg.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`p04r2-full-blackbox-5gsptajn.log`）。
 - 清理与约束：`.metrics/`、工作树 `target/`、临时 `/tmp/p04r2-lead-bin`、`/tmp/p04r2-dns-ev*`、sandbox profile/脚本已清理；保留 `.pipeline/tools/` 与共享主树 `target`；无残留进程；只动原 scope（`internal/probe/`、`integration/probe/`、`docs/go-relay-plan.md`、`docs/go-relay-probe.md`、`docs/go-relay-progress.md`），未改 `task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。`scope_check.js` verdict clean（outOfScope 空）；最后完成进度单独提交后工作区干净。
+
+## 12. p04-release（受限离线部署包、模板与运维交接）
+
+- 状态：已完成（仅限本机脚本/模板/文档与本机回环同源服务实测验收；**不是实际部署**）。真实部署、真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网/公网环境均未开始/未验证，保持未开始状态；不能声称已经上线。
+- 范围：`scripts/package-release.sh`、`deploy/go/`、`integration/release/`、`docs/go-relay-deploy.md`、`docs/go-relay-plan.md`、`docs/go-relay-progress.md`、`docs/go-relay.md`、`docs/go-relay-probe.md`、`README.md`；未改 `.pipeline/task.md`、旧 Rust/旧文档内容、CardMind、许可服务、主机配置。
+- 边界：仅占位域名 `relay.example.com`（`--domain` 可渲染合法公网 DNS 语法，但真实生产域名不落仓库/脚本）、合成数据、临时目录与随机回环端口、不联网/DNS 解析、不 push/部署、不安装 systemd/nginx。
+- 提交链（main@e6d8bbd 之上）与红绿证据：
+  - 开始计划/进度单独提交：`857659f`（计划/进度重开 p04-release 进行中；外部核验/真实 nginx/真实部署保持未开始）。
+  - 验收标准 1：红 `2216613`（脚本缺失，`p04rel-red1-tests2-mzi226k7.log` exit 1）→ 绿 `63da38c`（`p04rel-green1-tests2-i2kd2qkq.log` exit 0）→ 补测/重构 `f27759d`（`p04rel-sup1-tests-57s9j_fn.log` exit 0，二进制 `-trimpath=true` 与首次目录不被覆盖校验）。
+  - 验收标准 2：红 `31e7933`（systemd 模板缺实现，`p04rel-red2-tests2-dlcf7_u0.log` exit 1）→ 绿 `39c9b63`（`p04rel-green2-tests-kb_wytn0.log` exit 0）→ 补测 `9413d94`（`p04rel-sup2-tests-llzk99t3.log` exit 0，占位 PeerID 失败关闭与非回环配置守卫）。
+  - 验收标准 3：红 `08a049a`（nginx map 模板缺实现，`p04rel-red3-tests-kwy77zf9.log` exit 1）→ 绿 `40f62a2`（`p04rel-green3-tests2-zc4x86xm.log` exit 0）→ 补测 `037df22`（`p04rel-sup3-tests-vb9sl92_.log` exit 0）。
+  - 验收标准 4：`15874de` 写入部署交接文档与逐项一致性测试（此前红测 `p04rel-red4-tests2-u7qbnykk.log` exit 1 已实跑，失败原因部署文档缺实现）→ 补测 `aee4c5d`（`p04rel-sup4-tests-f0np9egt.log` exit 0）→ 探针私钥目录属主命令修正：红 `dda09aa`（`p04rel-red4b-tests-zlody5bl.log` exit 1，普通用户无法写入 root 属主目录）→ 绿 `dc24684`（`p04rel-green4b-tests-5g2z68r2.log` exit 0）。
+  - 计划完成状态单独提交：`86cb03b`；完成进度状态由本文件最后的单独提交记录。
+- 验证与门禁（均经 `/tmp/p04-lead.oBJofknR/run` 180 秒硬超时执行）：
+  - `go test -mod=readonly -count=1 -timeout=170s -v ./...`：11 包通过（`p04rel-full-gotest2-ydka81pz.log` exit 0）；首跑 `p04rel-full-gotest-6okb6byk.log` exit 1 为既有 `TestCircuitTrafficLimitBoundsAndRecovers` 3 秒定时抖动（单跑 `p04rel-fail-alone-2c4jmbut.log` exit 0、复跑全量 exit 0，未改既有测试）；loopback sandbox 全量 `p04rel-sandbox-full2-4cxaxj72.log` exit 0（仅允许 localhost 网络，证明无外网/DNS 依赖）。
+  - `go vet ./...` `p04rel-full-vet-nel5lxm3.log` exit 0；`go mod verify` `p04rel-full-mod-bbhflt8p.log` exit 0（all modules verified）；`gofmt -l` 空 `p04rel-full-fmt-cwhmfgpl.log` exit 0；`git diff --check` exit 0。
+  - `cargo test --locked --all-features`：首跑 `p04rel-cargo-test-sp_ujgqo.log` exit 101（sccache server startup timeout），`RUSTC_WRAPPER=` 重试 `p04rel-cargo-test-retry-6crhxquy.log` exit 0（43 项：30+5+3+5）；`cargo fmt --check` `p04rel-cargo-fmt-cti0m5g6.log` exit 0；`cargo clippy --locked --all-targets --all-features -- -D warnings` `p04rel-cargo-clippy-zuzxm5w1.log` exit 0（CARGO_TARGET_DIR 共享主树 target）。
+  - `scope_check.js --base main` verdict clean（outOfScope 空）；测试自建临时目录、进程与回环随机端口并清理，无残留 `/tmp/cardmind-relay-release.*` 目录与测试进程；只动任务 scope，未改 `.pipeline/task.md`、旧 Rust/旧文档、CardMind、主机配置；未 push/部署/外测。
+- 已核验/未核验边界：本机已完成脚本真实执行（占位域名）、模板静态断言、解包模板配置后本机同源原生服务实测（临时回环端口，healthz/metrics/SIGTERM/重启同 PeerID）与既有本机独立 TLS 精确 `/` Upgrade 反代等效测试（`integration/probe/wss_proxy_test.go` `TestWSSProxyListenReservationReadyAndTimeout`）；**未做/保持未开始/未验证**：真实 nginx 配置与 `nginx -t`、真实 systemd 安装/启动、Linux 二进制实际运行（只做交叉构建与静态 ELF 检查）、真实双异网/跨 NAT/公网 DNS/TLS 443/系统 CA、长期运行与生产部署、外部核验（CardMind P0-4 外部跨网项仍未开始）。

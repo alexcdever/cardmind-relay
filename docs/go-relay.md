@@ -53,3 +53,8 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 - **方向性转发字节与主动外拨门禁已验证**：保留 `cardmind_relay_forwarded_bytes_total` 合计，同时由服务端对 hop/stop 流按复制阶段分别计数 `cardmind_relay_forwarded_bytes_source_to_destination_total`（源→目的）与 `cardmind_relay_forwarded_bytes_destination_to_source_total`（目的→源）；两个真实 host 分阶段传输不同长度随机合成数据，两方向指标分别增量、合计等于两方向之和、数据阶段预留与其他非字节指标不变、日志/工作目录/指标中无 payload 原文及编码。服务 host 显式安装 ConnectionGater，拒绝一切主动外拨（`InterceptPeerDial`、`InterceptAddrDial` 与出站 `InterceptSecured`），测试确认中继 host 对监听目标拨号失败且目标未收到入站连接。
 - **资源上限已验证**：缺省与自定义 `limits` 在 `/metrics` 可见；超额预留（总量与每 IP）、超过 `max_circuits_per_peer` 的并发/连接被拒绝，关闭电路后恢复；超过 `circuit_bytes` 的大流量请求被每方向限额截断（实测转发字节增量被限制在 2 倍限额内），达到 `circuit_duration_seconds` 的电路被断开，之后重新预留/连接可恢复；`max_connections` 通过固定 libp2p ResourceManager 实际限制连接数，流与内存上限同样由该固定 limiter 显式设置，服务不进行任意公网拨号。
 - **未声称/未覆盖**：测试不抓取中继套接字线字节、不读取中继进程内存、不做内核/磁盘取证，因此“中继不持有明文内容”的结论来自端到端 Noise 加密与受限转发行为，而不是对中继内存的观测；`Noise` 端到端加密使中继只转发密文流。测试仅在回环与合成数据上进行，不代表真实双异网、公网 DNS/TLS 终止、反向代理、长期运行或部署后行为；这些属后续 p04-probe、p04-release 与外部核验，当前外部未部署、未验证。旧 Rust iroh 实现、授权、session 与旧版命令保留可用；旧文档内容不改，仅在此说明其仅指旧版。
+
+## 打包与部署交接（p04-release）
+
+- 受限离线发布包由仓库根 `scripts/package-release.sh` 生成（默认占位域名 `relay.example.com`，可选 `--domain <fqdn>` 按严格公网 DNS 语法渲染 announce）；包内模板位于 `deploy/go/`，完整校验、安装、nginx 增量、探针验收与回滚步骤见 `docs/go-relay-deploy.md`。
+- 当前仍是未部署状态：真实 nginx/`nginx -t`、systemd 安装启动、Linux 二进制实际运行、真实双异网与生产部署未验证；外部核验未开始。打包脚本、systemd 与 nginx 模板只做静态核对与本机回环同源原生服务实测，不把这些本机结果当作真实部署或双异网验证。
