@@ -26,7 +26,7 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 | `allowed_peers` | 必填，非空、无重复、合法的 libp2p PeerID 列表 |
 | `limits` | 可选对象，缺省使用低内存默认值；未知字段、非整数、越界或零值拒绝 |
 
-`limits` 字段（均显式配置，缺省值见 `internal/config` 的 `DefaultLimits`）：`reservation_ttl_seconds`、`max_reservations`、`max_reservations_per_peer`、`max_reservations_per_ip`、`max_circuits_per_peer`、`circuit_duration_seconds`、`circuit_bytes`、`buffer_size`、`max_streams`、`max_connections`、`max_memory_bytes`。
+`limits` 字段（均显式配置，缺省值为低内存默认值）：`reservation_ttl_seconds`（600）、`max_reservations`（16）、`max_reservations_per_peer`（1）、`max_reservations_per_ip`（8）、`max_circuits_per_peer`（2）、`circuit_duration_seconds`（300）、`circuit_bytes`（1048576，1 MiB）、`buffer_size`（2048）、`max_streams`（64）、`max_connections`（32）、`max_memory_bytes`（33554432，32 MiB）。
 
 ## 管理端点
 
@@ -42,10 +42,13 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 - 预留 voucher 由中继身份签名，包含 Relay PeerID、预留 PeerID 与到期时间；回包限额与配置的 `circuit_duration_seconds`、`circuit_bytes` 一致。
 - 许可按 `allowed_peers` 显式 PeerID 白名单判定，不基于来源 IP 或代理 IP；非白名单 Peer 的预留、非白名单源/目标拨号、未预留目标与非法目标均被拒绝，不允许任意代理或绕路。
 - `internal/relay` 将上游 `go-libp2p v0.53.0` 的 `circuitv2/relay` 事件映射到本地指标。
+- 资源上限显式落地：`limits` 的预留/电路/流量/时长进入 `circuitv2/relay` 资源与每电路限额；`max_streams`、`max_connections`、`max_memory_bytes` 通过固定 libp2p ResourceManager 限制系统、瞬态、服务、中继服务与每 Peer 的流、连接与内存。缺省值面向低内存并在 `/metrics` 的 `cardmind_relay_limit_*` 暴露。超额预留/连接请求被拒绝，超出 `circuit_bytes` 的每方向流量被截断，达到 `circuit_duration_seconds` 的电路被断开；释放或重连后资源可恢复。
+- 服务不配置发现、bootstrap 或任何公网拨号；仅回环监听，中继转发连接目标须为白名单内且已预留的 Peer（上游仅使用既有连接），不存在任意公网拨号或绕路代理。
 
 ## 可验证边界（criterion 5）
 
 本轮自动化在本机回环使用真实独立进程与真实仅 WebSocket、Noise 安全层的 libp2p host 验证以下行为，并明确其边界：
 
 - **已验证**：两个白名单 host 不监听任何直连地址，仅经服务的 `/p2p-circuit` 受限连接（双方 `Stat().Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、出站 `Transport=p2p-circuit`；入站接收端 `ConnState().Security=/noise`），在两个方向逐字节交换随机合成数据并比对一致；连接前后对比 `/metrics`，只有预留与实际转发类指标发生变化（预留总数/活跃数、转发连接总数/活跃电路、转发字节），其余指标（含拒绝计数、上限、服务活跃状态）保持不变；预留凭证（voucher）、合成载荷、身份私钥原文及其常见编码不出现在服务日志、服务工作目录、服务 `TMPDIR` 或测试临时配置/密钥目录的新文件中；服务不落盘内容或票据，也不写数据库。
+- **资源上限已验证**：缺省与自定义 `limits` 在 `/metrics` 可见；超额预留（总量与每 IP）、超过 `max_circuits_per_peer` 的并发/连接被拒绝，关闭电路后恢复；超过 `circuit_bytes` 的大流量请求被每方向限额截断（实测转发字节增量被限制在 2 倍限额内），达到 `circuit_duration_seconds` 的电路被断开，之后重新预留/连接可恢复；`max_connections` 通过固定 libp2p ResourceManager 实际限制连接数，流与内存上限同样由该固定 limiter 显式设置，服务不进行任意公网拨号。
 - **未声称/未覆盖**：测试不抓取中继套接字线字节、不读取中继进程内存、不做内核/磁盘取证，因此“中继不持有明文内容”的结论来自端到端 Noise 加密与受限转发行为，而不是对中继内存的观测；`Noise` 端到端加密使中继只转发密文流。测试仅在回环与合成数据上进行，不代表真实双异网、公网 DNS/TLS 终止、反向代理、长期运行或部署后行为；这些属后续 p04-probe、p04-release 与外部核验，当前外部未部署、未验证。旧 Rust iroh 实现、授权、session 与旧版命令保留可用；旧文档内容不改，仅在此说明其仅指旧版。

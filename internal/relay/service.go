@@ -42,6 +42,10 @@ func New(cfg config.Config, id identity.Identity) *Service {
 }
 
 func (s *Service) Start() error {
+	rm, err := buildResourceManager(s.cfg.Limits)
+	if err != nil {
+		return fmt.Errorf("start resource manager: %w", err)
+	}
 	h, err := libp2p.New(
 		libp2p.Identity(s.id.Key),
 		libp2p.ListenAddrs(s.cfg.Listen),
@@ -51,8 +55,10 @@ func (s *Service) Start() error {
 		libp2p.DisableRelay(),
 		libp2p.Ping(false),
 		libp2p.DisableMetrics(),
+		libp2p.ResourceManager(rm),
 	)
 	if err != nil {
+		_ = rm.Close()
 		return fmt.Errorf("start libp2p host: %w", err)
 	}
 	s.host = h
