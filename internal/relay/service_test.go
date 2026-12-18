@@ -102,6 +102,13 @@ func httpGet(t *testing.T, url string) (int, string, http.Header) {
 	return resp.StatusCode, b.String(), resp.Header
 }
 
+func TestMain(m *testing.M) {
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		_ = os.Unsetenv(key)
+	}
+	os.Exit(m.Run())
+}
+
 func TestServiceStartHealthMetricsAndClose(t *testing.T) {
 	wsPort, mgmtPort := freePort(t), freePort(t)
 	cfg, id := testConfig(t, wsPort, mgmtPort)

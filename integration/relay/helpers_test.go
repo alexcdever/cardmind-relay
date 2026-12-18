@@ -226,6 +226,9 @@ func (p *serveProc) stopCode(t *testing.T) int {
 }
 
 func TestMain(m *testing.M) {
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		_ = os.Unsetenv(key)
+	}
 	code := m.Run()
 	cleanupBuild()
 	os.Exit(code)
