@@ -138,90 +138,154 @@ func parseVerified(payload []byte) (int, int, error) {
 	return int(binary.BigEndian.Uint32(payload[8:12])), int(binary.BigEndian.Uint32(payload[12:16])), nil
 }
 
-func runListenerExchange(rw io.ReadWriter) (ExchangeStats, error) {
-	typ, payloadB, err := readFrame(rw)
-	if err != nil || typ != frameBData {
-		return ExchangeStats{}, errors.New("dial payload frame missing")
+func readExpectedFrame(r io.Reader, want byte, missing string) ([]byte, error) {
+	typ, payload, err := readFrame(r)
+	if err != nil || typ != want {
+		return nil, errors.New(missing)
+	}
+	return payload, nil
+}
+
+func writeExpectedFrame(w io.Writer, typ byte, payload []byte, failure string) error {
+	if err := writeFrame(w, typ, payload); err != nil {
+		return errors.New(failure)
+	}
+	return nil
+}
+
+func checkEcho(echo, original []byte) error {
+	if !bytes.Equal(echo, original) {
+		return errors.New("echo mismatch")
+	}
+	return nil
+}
+
+func checkVerified(payload []byte, nB, nA int) error {
+	vb, va, err := parseVerified(payload)
+	if err != nil || vb != nB || va != nA {
+		return errors.New("verified lengths mismatch")
+	}
+	return nil
+}
+
+func listenerReceivePayload(rw io.ReadWriter) ([]byte, []byte, error) {
+	payloadB, err := readExpectedFrame(rw, frameBData, "dial payload frame missing")
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := validatePayload(payloadB, "dial"); err != nil {
-		return ExchangeStats{}, err
+		return nil, nil, err
 	}
-	nB := len(payloadB)
-	payloadA, err := newPayload(rand.Reader, "listen", nB+payloadLengthDelta)
+	payloadA, err := newPayload(rand.Reader, "listen", len(payloadB)+payloadLengthDelta)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := writeExpectedFrame(rw, frameAData, payloadA, "write listen payload failed"); err != nil {
+		return nil, nil, err
+	}
+	if err := writeExpectedFrame(rw, frameEchoB, payloadB, "write echo failed"); err != nil {
+		return nil, nil, err
+	}
+	return payloadB, payloadA, nil
+}
+
+func listenerVerifyDialer(rw io.ReadWriter, payloadB, payloadA []byte) error {
+	echoA, err := readExpectedFrame(rw, frameEchoA, "echo frame missing")
+	if err != nil {
+		return err
+	}
+	if err := checkEcho(echoA, payloadA); err != nil {
+		return err
+	}
+	verified, err := readExpectedFrame(rw, frameVerified, "verified frame missing")
+	if err != nil {
+		return err
+	}
+	return checkVerified(verified, len(payloadB), len(payloadA))
+}
+
+func checkControlFrame(r io.Reader, wantType byte, wantMagic, missing string) error {
+	payload, err := readExpectedFrame(r, wantType, missing)
+	if err != nil {
+		return err
+	}
+	if string(payload) != wantMagic {
+		return errors.New("control frame invalid")
+	}
+	return nil
+}
+
+func runListenerExchange(rw io.ReadWriter) (ExchangeStats, error) {
+	payloadB, payloadA, err := listenerReceivePayload(rw)
 	if err != nil {
 		return ExchangeStats{}, err
 	}
-	nA := len(payloadA)
-	if err := writeFrame(rw, frameAData, payloadA); err != nil {
-		return ExchangeStats{}, errors.New("write listen payload failed")
+	if err := listenerVerifyDialer(rw, payloadB, payloadA); err != nil {
+		return ExchangeStats{}, err
 	}
-	if err := writeFrame(rw, frameEchoB, payloadB); err != nil {
-		return ExchangeStats{}, errors.New("write echo failed")
+	if err := writeExpectedFrame(rw, frameConfirmed, []byte(confirmedMagic), "write confirmation failed"); err != nil {
+		return ExchangeStats{}, err
 	}
-	typ, echoA, err := readFrame(rw)
-	if err != nil || typ != frameEchoA {
-		return ExchangeStats{}, errors.New("echo frame missing")
+	if err := checkControlFrame(rw, frameDone, doneMagic, "done frame missing"); err != nil {
+		return ExchangeStats{}, err
 	}
-	if !bytes.Equal(echoA, payloadA) {
-		return ExchangeStats{}, errors.New("echo mismatch")
-	}
-	typ, verified, err := readFrame(rw)
-	if err != nil || typ != frameVerified {
-		return ExchangeStats{}, errors.New("verified frame missing")
-	}
-	vb, va, err := parseVerified(verified)
-	if err != nil || vb != nB || va != nA {
-		return ExchangeStats{}, errors.New("verified lengths mismatch")
-	}
-	if err := writeFrame(rw, frameConfirmed, []byte(confirmedMagic)); err != nil {
-		return ExchangeStats{}, errors.New("write confirmation failed")
-	}
-	typ, done, err := readFrame(rw)
-	if err != nil || typ != frameDone || string(done) != doneMagic {
-		return ExchangeStats{}, errors.New("done frame missing")
-	}
+	nB, nA := len(payloadB), len(payloadA)
 	return ExchangeStats{SentBytes: nA, ReceivedBytes: nB, EchoedBytes: nB}, nil
 }
 
-func runDialExchange(rw io.ReadWriter, size int) (ExchangeStats, error) {
+func dialSendPayload(rw io.ReadWriter, size int) ([]byte, error) {
 	payloadB, err := GeneratePayload("dial", size)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeExpectedFrame(rw, frameBData, payloadB, "write dial payload failed"); err != nil {
+		return nil, err
+	}
+	return payloadB, nil
+}
+
+func dialReceiveAndEcho(rw io.ReadWriter, payloadB []byte) ([]byte, error) {
+	payloadA, err := readExpectedFrame(rw, frameAData, "listen payload frame missing")
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePayload(payloadA, "listen"); err != nil {
+		return nil, err
+	}
+	if len(payloadA) != len(payloadB)+payloadLengthDelta {
+		return nil, errors.New("listen payload length mismatch")
+	}
+	echoB, err := readExpectedFrame(rw, frameEchoB, "echo frame missing")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkEcho(echoB, payloadB); err != nil {
+		return nil, err
+	}
+	if err := writeExpectedFrame(rw, frameEchoA, payloadA, "write echo failed"); err != nil {
+		return nil, err
+	}
+	if err := writeExpectedFrame(rw, frameVerified, makeVerified(len(payloadB), len(payloadA)), "write verified failed"); err != nil {
+		return nil, err
+	}
+	return payloadA, nil
+}
+
+func runDialExchange(rw io.ReadWriter, size int) (ExchangeStats, error) {
+	payloadB, err := dialSendPayload(rw, size)
 	if err != nil {
 		return ExchangeStats{}, err
 	}
-	nB := len(payloadB)
-	if err := writeFrame(rw, frameBData, payloadB); err != nil {
-		return ExchangeStats{}, errors.New("write dial payload failed")
-	}
-	typ, payloadA, err := readFrame(rw)
-	if err != nil || typ != frameAData {
-		return ExchangeStats{}, errors.New("listen payload frame missing")
-	}
-	if err := validatePayload(payloadA, "listen"); err != nil {
+	payloadA, err := dialReceiveAndEcho(rw, payloadB)
+	if err != nil {
 		return ExchangeStats{}, err
 	}
-	nA := len(payloadA)
-	if nA != nB+payloadLengthDelta {
-		return ExchangeStats{}, errors.New("listen payload length mismatch")
+	if err := checkControlFrame(rw, frameConfirmed, confirmedMagic, "confirmation missing"); err != nil {
+		return ExchangeStats{}, err
 	}
-	typ, echoB, err := readFrame(rw)
-	if err != nil || typ != frameEchoB {
-		return ExchangeStats{}, errors.New("echo frame missing")
+	if err := writeExpectedFrame(rw, frameDone, []byte(doneMagic), "write done failed"); err != nil {
+		return ExchangeStats{}, err
 	}
-	if !bytes.Equal(echoB, payloadB) {
-		return ExchangeStats{}, errors.New("echo mismatch")
-	}
-	if err := writeFrame(rw, frameEchoA, payloadA); err != nil {
-		return ExchangeStats{}, errors.New("write echo failed")
-	}
-	if err := writeFrame(rw, frameVerified, makeVerified(nB, nA)); err != nil {
-		return ExchangeStats{}, errors.New("write verified failed")
-	}
-	typ, confirmed, err := readFrame(rw)
-	if err != nil || typ != frameConfirmed || string(confirmed) != confirmedMagic {
-		return ExchangeStats{}, errors.New("confirmation missing")
-	}
-	if err := writeFrame(rw, frameDone, []byte(doneMagic)); err != nil {
-		return ExchangeStats{}, errors.New("write done failed")
-	}
+	nB, nA := len(payloadB), len(payloadA)
 	return ExchangeStats{SentBytes: nB, ReceivedBytes: nA, EchoedBytes: nA}, nil
 }

@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -133,5 +136,83 @@ func TestRunKeygenRejectsInsecureDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(keyPath); !os.IsNotExist(err) {
 		t.Fatalf("insecure directory left key file: %v", err)
+	}
+}
+
+func closedLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+func TestRunEndpointFlagsAndRuntimeFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localKey := filepath.Join(dir, "local.key")
+	localID, err := identity.Init(localKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerKey := filepath.Join(dir, "peer.key")
+	peerID, err := identity.Init(peerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayKey := filepath.Join(dir, "relay.key")
+	relayID, err := identity.Init(relayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Parse the peer key path only to keep a second distinct key file available.
+	_ = peerKey
+	if peerID == localID || relayID == localID || relayID == peerID {
+		t.Fatal("generated peer IDs not distinct")
+	}
+	port := closedLoopbackPort(t)
+	relay := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/tls/sni/relay.example.com/ws/p2p/%s", port, relayID.String())
+	badCA := filepath.Join(dir, "bad-ca.pem")
+	if err := os.WriteFile(badCA, []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	argErrorCases := [][]string{
+		{"listen", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "0s"},
+		{"listen", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "2s", "-bytes", "128"},
+		{"dial", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "2s", "-bytes", "1"},
+		{"dial", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "2s", "-unknown"},
+		{"dial", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "2s", "extra"},
+		{"listen", "-key", localKey, "-relay", "/dns/relay.example.com/tcp/443/ws/p2p/" + relayID.String(), "-peer", peerID.String(), "-timeout", "2s"},
+		{"listen", "-key", localKey, "-relay", relay, "-peer", "bad-peer", "-timeout", "2s"},
+		{"listen", "-key", localKey, "-relay", relay, "-peer", localID.String(), "-timeout", "2s"},
+		{"dial", "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "2s", "-ca", badCA},
+		{"listen", "-key", filepath.Join(dir, "missing.key"), "-relay", relay, "-peer", peerID.String(), "-timeout", "2s"},
+	}
+	for _, args := range argErrorCases {
+		stdout, stderr, code := runForTest(args...)
+		if code != 2 && code != 1 {
+			t.Fatalf("run(%v) = %d, want 1 or 2; stderr=%q", args, code, stderr)
+		}
+		if stdout != "" || stderr == "" {
+			t.Fatalf("run(%v) stdout=%q stderr=%q", args, stdout, stderr)
+		}
+	}
+	for _, role := range []string{"listen", "dial"} {
+		args := []string{role, "-key", localKey, "-relay", relay, "-peer", peerID.String(), "-timeout", "1s"}
+		stdout, stderr, code := runForTest(args...)
+		if code != 1 {
+			t.Fatalf("%s closed relay = %d, want 1; stderr=%q", role, code, stderr)
+		}
+		if stdout != "" || stderr == "" {
+			t.Fatalf("%s closed relay stdout=%q stderr=%q", role, stdout, stderr)
+		}
 	}
 }

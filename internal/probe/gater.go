@@ -1,7 +1,6 @@
 package probe
 
 import (
-	"net"
 	"strings"
 
 	"github.com/libp2p/go-libp2p/core/connmgr"
@@ -71,12 +70,7 @@ func (g *ProbeGater) allowedRelayBase(addr ma.Multiaddr) bool {
 }
 
 func isResolvedPublicRelayBase(addr ma.Multiaddr, relay RelayAddr) bool {
-	protos := addr.Protocols()
-	if len(protos) != 5 || (protos[0].Code != ma.P_IP4 && protos[0].Code != ma.P_IP6) || protos[1].Code != ma.P_TCP || protos[2].Code != ma.P_TLS || protos[3].Code != ma.P_SNI || protos[4].Code != ma.P_WS {
-		return false
-	}
-	host, err := addr.ValueForProtocol(protos[0].Code)
-	if err != nil || net.ParseIP(host) == nil {
+	if !resolvedRelayLayout(addr.Protocols()) {
 		return false
 	}
 	port, err := addr.ValueForProtocol(ma.P_TCP)
@@ -84,10 +78,15 @@ func isResolvedPublicRelayBase(addr ma.Multiaddr, relay RelayAddr) bool {
 		return false
 	}
 	sni, err := addr.ValueForProtocol(ma.P_SNI)
-	if err != nil || !strings.EqualFold(sni, relay.Domain) {
+	if err != nil {
 		return false
 	}
-	return true
+	return strings.EqualFold(sni, relay.Domain)
+}
+
+func resolvedRelayLayout(protos []ma.Protocol) bool {
+	return len(protos) == 5 && isIPProtocol(protos[0].Code) && protos[1].Code == ma.P_TCP &&
+		protos[2].Code == ma.P_TLS && protos[3].Code == ma.P_SNI && protos[4].Code == ma.P_WS
 }
 
 func (g *ProbeGater) allowedCircuitAddr(addr ma.Multiaddr) bool {

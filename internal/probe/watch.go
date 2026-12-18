@@ -26,11 +26,7 @@ func WatchRelayDisconnect(ctx context.Context, h host.Host, relay peer.ID) (<-ch
 				if !ok {
 					return
 				}
-				evt, ok := raw.(event.EvtPeerConnectednessChanged)
-				if !ok {
-					continue
-				}
-				if evt.Peer == relay && evt.Connectedness == network.NotConnected {
+				if isRelayDisconnectEvent(raw, relay) {
 					lost <- struct{}{}
 					return
 				}
@@ -40,4 +36,12 @@ func WatchRelayDisconnect(ctx context.Context, h host.Host, relay peer.ID) (<-ch
 		}
 	}()
 	return lost, nil
+}
+
+func isRelayDisconnectEvent(raw any, relay peer.ID) bool {
+	evt, ok := raw.(event.EvtPeerConnectednessChanged)
+	if !ok {
+		return false
+	}
+	return evt.Peer == relay && evt.Connectedness == network.NotConnected
 }

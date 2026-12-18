@@ -20,7 +20,13 @@ const (
 	MaxBytes = 131072
 )
 
-var dnsLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	dnsLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	reservedTLDs    = map[string]bool{
+		"localhost": true, "local": true, "test": true, "invalid": true,
+		"arpa": true, "internal": true, "onion": true, "alt": true,
+	}
+)
 
 // RelayAddr is the validated explicit WSS relay multiaddr.
 type RelayAddr struct {
@@ -43,41 +49,52 @@ func ParseRelayAddr(raw string) (RelayAddr, error) {
 	if len(protos) == 5 && isDNSProtocol(protos[0].Code) {
 		return parsePublicRelayAddr(addr, protos)
 	}
-	if len(protos) == 6 && (protos[0].Code == ma.P_IP4 || protos[0].Code == ma.P_IP6) {
+	if len(protos) == 6 && isIPProtocol(protos[0].Code) {
 		return parseLoopbackRelayAddr(addr, protos)
 	}
 	return RelayAddr{}, errors.New("relay must be a TLS+WS multiaddr with one relay peer ID")
 }
 
+func isIPProtocol(code int) bool {
+	return code == ma.P_IP4 || code == ma.P_IP6
+}
+
+func validPublicLayout(protos []ma.Protocol) bool {
+	return protos[1].Code == ma.P_TCP && protos[2].Code == ma.P_TLS && protos[3].Code == ma.P_WS && protos[4].Code == ma.P_P2P
+}
+
+func validLoopbackLayout(protos []ma.Protocol) bool {
+	return protos[1].Code == ma.P_TCP && protos[2].Code == ma.P_TLS && protos[3].Code == ma.P_SNI && protos[4].Code == ma.P_WS && protos[5].Code == ma.P_P2P
+}
+
 func parsePublicRelayAddr(addr ma.Multiaddr, protos []ma.Protocol) (RelayAddr, error) {
-	if protos[1].Code != ma.P_TCP || protos[2].Code != ma.P_TLS || protos[3].Code != ma.P_WS || protos[4].Code != ma.P_P2P {
+	if !validPublicLayout(protos) {
 		return RelayAddr{}, errors.New("relay public form must be dns/tcp/443/tls/ws/p2p")
 	}
 	host, err := addr.ValueForProtocol(protos[0].Code)
 	if err != nil || validatePublicDomain(host) != nil {
 		return RelayAddr{}, errors.New("relay domain must be a public DNS name")
 	}
-	if err := requirePublicPort(addr); err != nil {
-		return RelayAddr{}, err
+	port, err := addr.ValueForProtocol(ma.P_TCP)
+	if err != nil || port != "443" {
+		return RelayAddr{}, errors.New("relay public form must use tcp/443")
 	}
 	base, relayID, err := splitRelayPeer(addr)
 	if err != nil {
 		return RelayAddr{}, err
 	}
 	domain := strings.ToLower(host)
-	protoName := protoNameForCode(protos[0].Code)
 	return RelayAddr{
 		Base:                 base,
 		RelayID:              relayID,
 		Domain:               domain,
 		AnnounceProtoCode:    protos[0].Code,
-		Loopback:             false,
-		ExpectedAnnounceAddr: "/" + protoName + "/" + domain + "/tcp/443/tls/ws",
+		ExpectedAnnounceAddr: "/" + protoNameForCode(protos[0].Code) + "/" + domain + "/tcp/443/tls/ws",
 	}, nil
 }
 
 func parseLoopbackRelayAddr(addr ma.Multiaddr, protos []ma.Protocol) (RelayAddr, error) {
-	if protos[1].Code != ma.P_TCP || protos[2].Code != ma.P_TLS || protos[3].Code != ma.P_SNI || protos[4].Code != ma.P_WS || protos[5].Code != ma.P_P2P {
+	if !validLoopbackLayout(protos) {
 		return RelayAddr{}, errors.New("relay loopback form must be loopback/tcp/<port>/tls/sni/<domain>/ws/p2p")
 	}
 	if err := validateLoopbackHost(addr, protos[0].Code); err != nil {
@@ -107,7 +124,7 @@ func parseLoopbackRelayAddr(addr ma.Multiaddr, protos []ma.Protocol) (RelayAddr,
 
 func splitRelayPeer(addr ma.Multiaddr) (ma.Multiaddr, peer.ID, error) {
 	base, last := ma.SplitLast(addr)
-	if last == nil || last.Protocol().Code != ma.P_P2P {
+	if last == nil {
 		return nil, "", errors.New("relay must end with one relay peer ID")
 	}
 	id, err := peer.Decode(last.Value())
@@ -132,25 +149,19 @@ func protoNameForCode(code int) string {
 	}
 }
 
-func requirePublicPort(addr ma.Multiaddr) error {
-	raw, err := addr.ValueForProtocol(ma.P_TCP)
-	if err != nil || raw != "443" {
-		return errors.New("relay public form must use tcp/443")
-	}
-	return nil
-}
-
 func validateLoopbackHost(addr ma.Multiaddr, code int) error {
+	value, err := addr.ValueForProtocol(code)
+	if err != nil {
+		return errors.New("relay loopback host invalid")
+	}
 	if code == ma.P_IP4 {
-		value, err := addr.ValueForProtocol(ma.P_IP4)
-		if err != nil || value != "127.0.0.1" {
+		if value != "127.0.0.1" {
 			return errors.New("relay loopback form must use 127.0.0.1")
 		}
 		return nil
 	}
-	value, err := addr.ValueForProtocol(ma.P_IP6)
 	ip := net.ParseIP(value)
-	if err != nil || ip == nil || !ip.Equal(net.IPv6loopback) {
+	if ip == nil || !ip.Equal(net.IPv6loopback) {
 		return errors.New("relay loopback form must use ::1")
 	}
 	return nil
@@ -169,14 +180,24 @@ func validateLoopbackPort(addr ma.Multiaddr) error {
 }
 
 func validatePublicDomain(host string) error {
-	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") {
-		return errors.New("domain shape invalid")
+	if err := checkDomainShape(host); err != nil {
+		return err
 	}
 	lower := strings.ToLower(host)
 	if net.ParseIP(lower) != nil {
 		return errors.New("domain must not be an IP")
 	}
-	labels := strings.Split(lower, ".")
+	return checkDomainLabels(strings.Split(lower, "."))
+}
+
+func checkDomainShape(host string) error {
+	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") {
+		return errors.New("domain shape invalid")
+	}
+	return nil
+}
+
+func checkDomainLabels(labels []string) error {
 	if len(labels) < 2 {
 		return errors.New("domain must have at least two labels")
 	}
@@ -193,22 +214,9 @@ func validatePublicDomain(host string) error {
 }
 
 func isReservedTLD(tld string) bool {
-	switch tld {
-	case "localhost", "local", "test", "invalid", "arpa", "internal", "onion", "alt":
-		return true
-	default:
-		return false
-	}
+	return reservedTLDs[tld]
 }
 
 func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, ch := range s {
-		if ch < '0' || ch > '9' {
-			return false
-		}
-	}
-	return true
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }

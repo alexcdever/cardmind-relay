@@ -48,25 +48,41 @@ func connInfoFrom(conn network.Conn, expected peer.ID) connInfo {
 }
 
 func validateExchangeConn(info connInfo, inbound bool) (string, string, error) {
+	if err := validateConnBasics(info); err != nil {
+		return "", "", err
+	}
+	if inbound {
+		return validateInboundConn(info)
+	}
+	return validateOutboundConn(info)
+}
+
+func validateConnBasics(info connInfo) error {
 	if info.remotePeer != info.expected {
-		return "", "", errors.New("remote peer mismatch")
+		return errors.New("remote peer mismatch")
 	}
 	if !info.limited {
-		return "", "", errors.New("connection is not limited")
+		return errors.New("connection is not limited")
 	}
 	if !strings.Contains(info.remoteAddr, "/p2p-circuit") {
-		return "", "", errors.New("connection path is not relayed")
+		return errors.New("connection path is not relayed")
 	}
+	return nil
+}
+
+func validateInboundConn(info connInfo) (string, string, error) {
 	secure := string(noise.ID)
-	if inbound {
-		if info.transport != "p2p-circuit" && info.transport != "tcp" {
-			return "", "", fmt.Errorf("unexpected transport %q", info.transport)
-		}
-		if info.security != secure {
-			return "", "", fmt.Errorf("inbound security %q is not noise", info.security)
-		}
-		return "p2p-circuit", secure, nil
+	if info.transport != "p2p-circuit" && info.transport != "tcp" {
+		return "", "", fmt.Errorf("unexpected transport %q", info.transport)
 	}
+	if info.security != secure {
+		return "", "", fmt.Errorf("inbound security %q is not noise", info.security)
+	}
+	return "p2p-circuit", secure, nil
+}
+
+func validateOutboundConn(info connInfo) (string, string, error) {
+	secure := string(noise.ID)
 	if info.transport != "p2p-circuit" {
 		return "", "", fmt.Errorf("unexpected transport %q", info.transport)
 	}
@@ -76,29 +92,7 @@ func validateExchangeConn(info connInfo, inbound bool) (string, string, error) {
 	return "p2p-circuit", secure, nil
 }
 
-// ListenSession validates the inbound limited circuit connection and runs the
-// listener side of the exchange protocol.
-func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expected peer.ID) (Outcome, error) {
-	info := connInfoFrom(stream.Conn(), expected)
-	transport, security, err := validateExchangeConn(info, true)
-	if err != nil {
-		stream.Reset()
-		return Outcome{}, err
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = stream.SetDeadline(deadline)
-	}
-	stats, err := runListenerExchange(stream)
-	if err != nil {
-		stream.Reset()
-		return Outcome{}, err
-	}
-	addrs, err := directListenAddrs(h)
-	if err != nil {
-		stream.Reset()
-		return Outcome{}, err
-	}
-	_ = stream.Close()
+func newOutcome(transport, security string, addrs []string, stats ExchangeStats) Outcome {
 	return Outcome{
 		Path:          "/p2p-circuit",
 		Limited:       true,
@@ -109,34 +103,77 @@ func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expe
 		ReceivedBytes: stats.ReceivedBytes,
 		EchoedBytes:   stats.EchoedBytes,
 		Verified:      true,
-	}, nil
+	}
+}
+
+// ListenSession validates the inbound limited circuit connection and runs the
+// listener side of the exchange protocol.
+func ListenSession(ctx context.Context, h host.Host, stream network.Stream, expected peer.ID) (Outcome, error) {
+	transport, security, err := validateExchangeConn(connInfoFrom(stream.Conn(), expected), true)
+	if err != nil {
+		stream.Reset()
+		return Outcome{}, err
+	}
+	stats, err := listenExchangeStream(ctx, stream)
+	if err != nil {
+		stream.Reset()
+		return Outcome{}, err
+	}
+	_ = stream.Close()
+	return newOutcome(transport, security, directListenAddrs(h), stats), nil
+}
+
+func listenExchangeStream(ctx context.Context, stream network.Stream) (ExchangeStats, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = stream.SetDeadline(deadline)
+	}
+	return runListenerExchange(stream)
 }
 
 // DialSession connects to the expected peer through the circuit relay path and
 // runs the dialer side of the exchange protocol.
 func DialSession(ctx context.Context, h host.Host, relay RelayAddr, expected peer.ID, bytesLen int) (Outcome, error) {
-	circuitRaw := relay.Base.String() + "/p2p/" + relay.RelayID.String() + "/p2p-circuit/p2p/" + expected.String()
-	circuit, err := ma.NewMultiaddr(circuitRaw)
+	circuit, err := circuitAddr(relay, expected)
 	if err != nil {
-		return Outcome{}, errors.New("build circuit address failed")
+		return Outcome{}, err
 	}
 	if err := h.Connect(ctx, peer.AddrInfo{ID: expected, Addrs: []ma.Multiaddr{circuit}}); err != nil {
 		return Outcome{}, errors.New("connect remote via relay failed")
 	}
-	conns := h.Network().ConnsToPeer(expected)
-	if len(conns) != 1 {
-		return Outcome{}, errors.New("unexpected relayed connection count")
-	}
-	info := connInfoFrom(conns[0], expected)
-	transport, security, err := validateExchangeConn(info, false)
+	transport, security, err := validateDialConnection(h, expected)
 	if err != nil {
 		return Outcome{}, err
 	}
+	stats, err := dialExchangeStream(ctx, h, expected, bytesLen)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return newOutcome(transport, security, directListenAddrs(h), stats), nil
+}
+
+func circuitAddr(relay RelayAddr, expected peer.ID) (ma.Multiaddr, error) {
+	raw := relay.Base.String() + "/p2p/" + relay.RelayID.String() + "/p2p-circuit/p2p/" + expected.String()
+	addr, err := ma.NewMultiaddr(raw)
+	if err != nil {
+		return nil, errors.New("build circuit address failed")
+	}
+	return addr, nil
+}
+
+func validateDialConnection(h host.Host, expected peer.ID) (string, string, error) {
+	conns := h.Network().ConnsToPeer(expected)
+	if len(conns) != 1 {
+		return "", "", errors.New("unexpected relayed connection count")
+	}
+	return validateExchangeConn(connInfoFrom(conns[0], expected), false)
+}
+
+func dialExchangeStream(ctx context.Context, h host.Host, expected peer.ID, bytesLen int) (ExchangeStats, error) {
 	streamCtx := network.WithAllowLimitedConn(ctx, "probe exchange")
 	streamCtx = network.WithNoDial(streamCtx, "relay connection established")
 	stream, err := h.NewStream(streamCtx, expected, ExchangeProtocol)
 	if err != nil {
-		return Outcome{}, errors.New("open exchange stream failed")
+		return ExchangeStats{}, errors.New("open exchange stream failed")
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = stream.SetDeadline(deadline)
@@ -144,37 +181,18 @@ func DialSession(ctx context.Context, h host.Host, relay RelayAddr, expected pee
 	stats, err := runDialExchange(stream, bytesLen)
 	if err != nil {
 		stream.Reset()
-		return Outcome{}, err
-	}
-	addrs, err := directListenAddrs(h)
-	if err != nil {
-		stream.Reset()
-		return Outcome{}, err
+		return ExchangeStats{}, err
 	}
 	_ = stream.Close()
-	return Outcome{
-		Path:          "/p2p-circuit",
-		Limited:       true,
-		Transport:     transport,
-		Security:      security,
-		ListenAddrs:   addrs,
-		SentBytes:     stats.SentBytes,
-		ReceivedBytes: stats.ReceivedBytes,
-		EchoedBytes:   stats.EchoedBytes,
-		Verified:      true,
-	}, nil
+	return stats, nil
 }
 
-func directListenAddrs(h host.Host) ([]string, error) {
+func directListenAddrs(h host.Host) []string {
 	out := []string{}
 	for _, addr := range h.Network().ListenAddresses() {
-		if addr.String() == "/p2p-circuit" {
-			continue
+		if addr.String() != "/p2p-circuit" {
+			out = append(out, addr.String())
 		}
-		out = append(out, addr.String())
 	}
-	if len(out) > 0 {
-		return out, errors.New("host has direct listen addresses")
-	}
-	return out, nil
+	return out
 }
