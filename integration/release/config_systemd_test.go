@@ -487,8 +487,8 @@ func TestTemplateConfigFailsClosedUnfilledAndInvalid(t *testing.T) {
 	svcBin := serviceBinary(t)
 	templatePath := filepath.Join(releaseDir, "config", "relay.example.json")
 	res := runServiceExpectFailClosed(t, svcBin, templatePath)
-	if !strings.Contains(res.stderr, "serve:") {
-		t.Fatalf("unfilled template error lacks serve diagnostic: %q", res.stderr)
+	if !strings.Contains(res.stderr, "serve:") || !strings.Contains(res.stderr, "allowed_peers") {
+		t.Fatalf("unfilled template must fail on invalid allowed_peers placeholder: %q", res.stderr)
 	}
 
 	privateDir := t.TempDir()
@@ -535,6 +535,13 @@ func TestTemplateConfigFailsClosedUnfilledAndInvalid(t *testing.T) {
 	res = runServiceExpectFailClosed(t, svcBin, writePrivateJSONConfig(t, cfgDir, "nonloopback-mgmt.json", nonLoopbackMgmt))
 	if !strings.Contains(res.stderr, "management") {
 		t.Fatalf("non-loopback management error not specific: %q", res.stderr)
+	}
+
+	nonLoopbackListen := baseCfg()
+	nonLoopbackListen["listen"] = fmt.Sprintf("/ip4/0.0.0.0/tcp/%d/ws", wsPort)
+	res = runServiceExpectFailClosed(t, svcBin, writePrivateJSONConfig(t, cfgDir, "nonloopback-listen.json", nonLoopbackListen))
+	if !strings.Contains(res.stderr, "loopback") {
+		t.Fatalf("non-loopback listen error not specific: %q", res.stderr)
 	}
 
 	corruptDir := filepath.Join(privateDir, "corrupt")
