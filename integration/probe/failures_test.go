@@ -34,7 +34,7 @@ type probeStack struct {
 	relay    string
 }
 
-func startProbeStack(t *testing.T, allowed []string) *probeStack {
+func startProbeStack(t *testing.T, allowC bool) *probeStack {
 	t.Helper()
 	s := &probeStack{
 		probeBin: probeBinary(t),
@@ -48,8 +48,9 @@ func startProbeStack(t *testing.T, allowed []string) *probeStack {
 	s.ca = newTestCA(t, s.dir, "ca1")
 	s.ca2 = newTestCA(t, s.dir, "ca2")
 	s.ca1Path, s.ca2Path = s.ca.path, s.ca2.path
-	if len(allowed) == 0 {
-		allowed = []string{s.peerA, s.peerB}
+	allowed := []string{s.peerA, s.peerB}
+	if allowC {
+		allowed = append(allowed, s.peerC)
 	}
 	s.wsPort, s.mgmtPort = freeLoopbackPort(t), freeLoopbackPort(t)
 	cfgPath := writeServiceConfig(t, s.dir, s.wsPort, s.mgmtPort, s.svcKey, allowed)
@@ -77,7 +78,7 @@ func assertFailureResult(t *testing.T, label string, res cliResult, keyRaw []byt
 }
 
 func TestListenerDetectsRelayDisconnectPromptly(t *testing.T) {
-	s := startProbeStack(t, nil)
+	s := startProbeStack(t, false)
 	listener := startProc(t, s.probeBin, nil, "listen", "-key", s.keyA, "-peer", s.peerB, "-relay", s.relay, "-ca", s.ca1Path, "-timeout", "15s")
 	if _, _ = waitReadyEvent(t, listener, 6*time.Second); false {
 		t.Fatal("unreachable")
@@ -99,7 +100,7 @@ func TestListenerDetectsRelayDisconnectPromptly(t *testing.T) {
 }
 
 func TestRelayNotRunningFailsBothEndpoints(t *testing.T) {
-	s := startProbeStack(t, nil)
+	s := startProbeStack(t, false)
 	// Stop the service so nothing listens on the backend, and use a dedicated closed TLS port.
 	_ = s.svc.stop(t)
 	closed := freeLoopbackPort(t)
@@ -111,7 +112,7 @@ func TestRelayNotRunningFailsBothEndpoints(t *testing.T) {
 }
 
 func TestProbeRejectsNonWhitelistedThirdIdentityAndUnreservedTarget(t *testing.T) {
-	s := startProbeStack(t, []string{s.peerA, s.peerB})
+	s := startProbeStack(t, false)
 	res := runCLI(t, s.probeBin, "listen", "-key", s.keyC, "-peer", s.peerB, "-relay", s.relay, "-ca", s.ca1Path, "-timeout", "2s")
 	assertFailureResult(t, "non-whitelisted listen", res, s.keyAraw)
 	waitRelayIdle(t, s.mgmtPort)
@@ -134,7 +135,7 @@ func TestProbeRejectsNonWhitelistedThirdIdentityAndUnreservedTarget(t *testing.T
 	requireNoSuccessJSON(t, listener.stdout.String())
 
 	// An allowlisted but unreserved peer must also fail with no forwarding.
-	weak := startProbeStack(t, []string{s.peerA, s.peerB, s.peerC})
+	weak := startProbeStack(t, true)
 	res = runCLI(t, weak.probeBin, "dial", "-key", weak.keyB, "-peer", weak.peerC, "-relay", weak.relay, "-ca", weak.ca1Path, "-timeout", "2s")
 	assertFailureResult(t, "allowlisted unreserved target", res, weak.keyBraw)
 	res = runCLI(t, weak.probeBin, "dial", "-key", weak.keyB, "-peer", weak.peerA, "-relay", weak.relay, "-ca", weak.ca1Path, "-timeout", "2s")
@@ -146,7 +147,7 @@ func TestProbeRejectsNonWhitelistedThirdIdentityAndUnreservedTarget(t *testing.T
 }
 
 func TestProbeFailurePathsThroughRoguePeer(t *testing.T) {
-	s := startProbeStack(t, []string{s.peerA, s.peerB})
+	s := startProbeStack(t, false)
 
 	t.Run("dial divergent echo", func(t *testing.T) {
 		guard := &rogueHostGuard{host: newRoguePeerHost(t, s.keyA), done: make(chan struct{})}
@@ -229,7 +230,7 @@ func TestProbeFailurePathsThroughRoguePeer(t *testing.T) {
 }
 
 func TestProbeCertificateAndParameterFailureDoNotConnect(t *testing.T) {
-	s := startProbeStack(t, nil)
+	s := startProbeStack(t, false)
 	if line := rawTLSExchange(t, s.proxy.frontPort, s.ca, "relay.example.com", "GET / HTTP/1.1\r\nHost: relay.example.com\r\nConnection: close\r\n\r\n"); !strings.HasPrefix(line, "HTTP/1.1 404 ") {
 		t.Fatalf("non-WS request got %q", line)
 	}
