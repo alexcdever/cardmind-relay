@@ -11,7 +11,7 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 ```
 
 - `init -key <绝对路径>`：在私有目录（无组/其他权限、非符号链接）创建 0600 的 Ed25519 身份文件，仅向标准输出打印公开 PeerID；已存在时不覆盖。
-- `serve -config <绝对路径>`：严格读取 JSON 配置；身份文件缺失、权限不是 0600、符号链接、内容非法或非 Ed25519 时拒绝启动，错误不输出私钥。启动成功后向标准输出打印 `peer_id=<公开 PeerID>`，收到 `SIGTERM`/`SIGINT` 后关闭服务并释放端口。
+- `serve -config <绝对路径>`：严格读取 JSON 配置；身份文件缺失、权限不是 0600、符号链接、内容非法或非 Ed25519、非规范编码（如冗余公钥回显或 protobuf 字段重排）或种子与内嵌公钥不一致（任意单比特篡改）时拒绝启动，进程以非零退出码正常退出而非继续运行，错误不输出私钥。启动成功后向标准输出打印 `peer_id=<公开 PeerID>`，收到 `SIGTERM`/`SIGINT` 后关闭服务并释放端口。
 
 ## 严格配置
 
@@ -30,7 +30,7 @@ go build -o /tmp/cardmind-relay ./cmd/cardmind-relay
 
 ## 管理端点
 
-管理 HTTP 监听只绑定配置的回环地址，仅提供两个 GET 端点，其余路径 404、非 GET 405；WebSocket 监听端口不能读取管理端点。
+管理 HTTP 监听只绑定配置的回环地址，仅提供两个 GET 端点（`/healthz` 与 `/metrics`）；其他方法（包括 `HEAD`、`POST`、`PUT`、`DELETE`、`OPTIONS`、`PATCH`）返回 405 且仅声明 `Allow: GET`，其余路径返回 404；WebSocket 监听端口不能读取管理端点。
 
 - `GET /healthz`：200，JSON `{"status":"ok","peer_id":"<公开 PeerID>"}`。
 - `GET /metrics`：200，纯文本指标，区分预留、转发连接与字节，并暴露当前资源上限：`cardmind_relay_active`、`cardmind_relay_reservations_total`、`cardmind_relay_reservations_rejected_total`、`cardmind_relay_reservations_active`、`cardmind_relay_forwarded_connections_total`、`cardmind_relay_forwarded_connections_rejected_total`、`cardmind_relay_forwarded_circuits_active`、`cardmind_relay_forwarded_bytes_total`（合计）、`cardmind_relay_forwarded_bytes_source_to_destination_total` 与 `cardmind_relay_forwarded_bytes_destination_to_source_total`（两方向分别计数，之和与合计一致）以及 `cardmind_relay_limit_*` 上限值。
