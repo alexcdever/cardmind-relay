@@ -2,11 +2,37 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/alexcdever/cardmind-relay/internal/identity"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
 
 func TestRunUsageErrors(t *testing.T) {
 	cases := [][]string{
@@ -14,13 +40,20 @@ func TestRunUsageErrors(t *testing.T) {
 		{"unknown"},
 		{"init"},
 		{"init", "-key"},
+		{"init", "-key", ""},
+		{"init", "-key", "", "extra"},
 		{"serve"},
 		{"serve", "-config"},
+		{"serve", "-config", ""},
+		{"serve", "-config", "/tmp/relay.json", "extra"},
 	}
 	for _, args := range cases {
 		var out, errOut bytes.Buffer
-		if code := run(args, &out, &errOut); code == 0 {
-			t.Fatalf("run(%v) = 0, want nonzero", args)
+		if code := run(args, &out, &errOut); code != 2 {
+			t.Fatalf("run(%v) = %d, want 2", args, code)
+		}
+		if errOut.Len() == 0 {
+			t.Fatalf("run(%v) stderr empty", args)
 		}
 	}
 }
@@ -42,5 +75,107 @@ func TestRunInitPrintsOnlyPeerID(t *testing.T) {
 	var second bytes.Buffer
 	if code := run([]string{"init", "-key", keyPath}, &second, &errOut); code == 0 {
 		t.Fatal("second init succeeded")
+	}
+}
+
+func TestCLIArgsSkipsProgramName(t *testing.T) {
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	os.Args = []string{"cardmind-relay", "init", "-key", "/tmp/x"}
+	got := cliArgs()
+	if len(got) != 3 || got[0] != "init" {
+		t.Fatalf("cliArgs = %v, want args without program name", got)
+	}
+}
+
+func writeMainTestConfig(t *testing.T, dir, keyPath string, peers []string) string {
+	t.Helper()
+	cfg := map[string]any{
+		"listen":            "/ip4/127.0.0.1/tcp/44101/ws",
+		"announce":          "/dns/relay.p04.example/tcp/443/tls/ws",
+		"key_file":          keyPath,
+		"management_listen": "127.0.0.1:44102",
+		"allowed_peers":     peers,
+	}
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "relay.json")
+	if err := os.WriteFile(cfgPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfgPath
+}
+
+func TestRunServeFailsOnBadConfigAndIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"serve", "-config", filepath.Join(dir, "missing.json")}, &out, &errOut); code != 1 {
+		t.Fatalf("bad config exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "serve:") {
+		t.Fatalf("bad config stderr = %q", errOut.String())
+	}
+	keyPath := filepath.Join(dir, "missing.key")
+	priv, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := peer.IDFromPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := writeMainTestConfig(t, dir, keyPath, []string{pid.String()})
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"serve", "-config", cfgPath}, &out, &errOut); code != 1 {
+		t.Fatalf("bad identity exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "serve:") {
+		t.Fatalf("bad identity stderr = %q", errOut.String())
+	}
+}
+
+func TestRunServeStartsAndStopsOnSignal(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "identity.key")
+	id, err := identity.Init(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := writeMainTestConfig(t, dir, keyPath, []string{id.String()})
+	out := &syncBuffer{}
+	errOut := &syncBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"serve", "-config", cfgPath}, out, errOut)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(out.String(), "peer_id=") {
+		if time.Now().After(deadline) {
+			t.Fatalf("serve did not print peer_id; stderr=%q", errOut.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("serve exit = %d, want 0", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not exit after SIGTERM")
+	}
+	if errOut.String() != "" {
+		t.Fatalf("serve stderr = %q, want empty", errOut.String())
 	}
 }

@@ -1,12 +1,12 @@
 package identity
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -29,13 +29,7 @@ func Init(keyPath string) (peer.ID, error) {
 	if err := ensurePrivateDir(filepath.Dir(keyPath)); err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(keyPath); err == nil {
-		return "", errors.New("identity already exists")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("identity stat failed: %w", err)
-	}
-
-	priv, pub, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+	priv, pub, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		return "", fmt.Errorf("generate identity: %w", err)
 	}
@@ -66,32 +60,18 @@ func Load(keyPath string) (Identity, error) {
 	if err != nil {
 		return Identity{}, fmt.Errorf("identity file unavailable: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return Identity{}, errors.New("identity must be a regular file")
+	if err := validateFileInfo(info); err != nil {
+		return Identity{}, err
 	}
-	if info.Mode().Perm() != 0o600 {
-		return Identity{}, errors.New("identity file permissions must be 0600")
-	}
-	if !ownedByCurrentUser(info) {
-		return Identity{}, errors.New("identity file owner mismatch")
-	}
-	data, err := readIdentityFile(keyPath, info)
+	data, err := readIdentityFile(keyPath)
 	if err != nil {
 		return Identity{}, err
 	}
-	priv, err := crypto.UnmarshalPrivateKey(data)
-	if err != nil || priv.Type() != crypto.Ed25519 {
-		return Identity{}, errors.New("identity content is not a valid Ed25519 key")
-	}
-	id, err := peer.IDFromPublicKey(priv.GetPublic())
-	if err != nil {
-		return Identity{}, fmt.Errorf("derive peer ID: %w", err)
-	}
-	return Identity{Key: priv, ID: id}, nil
+	return parseIdentity(data)
 }
 
 func validatePath(keyPath string) error {
-	if keyPath == "" || !filepath.IsAbs(keyPath) || filepath.Clean(keyPath) != keyPath {
+	if !cleanAbsPath(keyPath) {
 		return errors.New("identity path must be absolute and clean")
 	}
 	if keyPath == string(filepath.Separator) {
@@ -100,10 +80,25 @@ func validatePath(keyPath string) error {
 	return nil
 }
 
+func cleanAbsPath(path string) bool {
+	return path != "" && filepath.IsAbs(path) && filepath.Clean(path) == path
+}
+
+func validateFileInfo(info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return errors.New("identity must be a regular file")
+	}
+	if info.Mode().Perm() != 0o600 {
+		return errors.New("identity file permissions must be 0600")
+	}
+	return nil
+}
+
 func ensurePrivateDir(dir string) error {
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("create identity directory: %w", err)
+	_, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkdirErr := os.MkdirAll(dir, 0o700); mkdirErr != nil {
+			return fmt.Errorf("create identity directory: %w", mkdirErr)
 		}
 	} else if err != nil {
 		return fmt.Errorf("identity directory unavailable: %w", err)
@@ -122,15 +117,7 @@ func validatePrivateDir(dir string) error {
 	if info.Mode().Perm()&0o077 != 0 {
 		return errors.New("identity directory permissions too open")
 	}
-	if !ownedByCurrentUser(info) {
-		return errors.New("identity directory owner mismatch")
-	}
 	return nil
-}
-
-func ownedByCurrentUser(info os.FileInfo) bool {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return !ok || int(st.Uid) == os.Getuid()
 }
 
 func writeExclusive(keyPath string, raw []byte) error {
@@ -141,40 +128,52 @@ func writeExclusive(keyPath string, raw []byte) error {
 		}
 		return fmt.Errorf("create identity file: %w", err)
 	}
-	_, writeErr := f.Write(raw)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
 		_ = os.Remove(keyPath)
-		if writeErr != nil {
-			return fmt.Errorf("write identity file: %w", writeErr)
-		}
-		return fmt.Errorf("close identity file: %w", closeErr)
+		return fmt.Errorf("write identity file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(keyPath)
+		return fmt.Errorf("close identity file: %w", err)
 	}
 	return nil
 }
 
-func readIdentityFile(keyPath string, expected os.FileInfo) ([]byte, error) {
-	f, err := os.OpenFile(keyPath, os.O_RDONLY, 0)
+func readIdentityFile(keyPath string) ([]byte, error) {
+	f, err := os.Open(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("open identity file: %w", err)
 	}
 	defer f.Close()
-	current, err := f.Stat()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat identity file: %w", err)
 	}
-	if !os.SameFile(expected, current) || !current.Mode().IsRegular() {
-		return nil, errors.New("identity file changed while reading")
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("identity must be a regular file")
 	}
-	if current.Size() > maxIdentityBytes {
+	if info.Size() > maxIdentityBytes {
 		return nil, errors.New("identity file too large")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxIdentityBytes+1))
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, fmt.Errorf("read identity file: %w", err)
 	}
-	if len(data) == 0 || len(data) > maxIdentityBytes {
-		return nil, errors.New("identity file content invalid")
+	if len(data) == 0 {
+		return nil, errors.New("identity file empty")
 	}
 	return data, nil
+}
+
+func parseIdentity(data []byte) (Identity, error) {
+	priv, err := crypto.UnmarshalPrivateKey(data)
+	if err != nil || priv.Type() != crypto.Ed25519 {
+		return Identity{}, errors.New("identity content is not a valid Ed25519 key")
+	}
+	id, err := peer.IDFromPublicKey(priv.GetPublic())
+	if err != nil {
+		return Identity{}, fmt.Errorf("derive peer ID: %w", err)
+	}
+	return Identity{Key: priv, ID: id}, nil
 }

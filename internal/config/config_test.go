@@ -287,3 +287,214 @@ func TestLoadRejectsInvalidLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigFileErrorsAndSizeBoundary(t *testing.T) {
+	dir := configDir(t)
+	base := baseConfig(t)
+	body, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(filepath.Join(dir, "missing.json")); err == nil || !strings.Contains(err.Error(), "config file unavailable") {
+		t.Fatalf("missing config error = %v", err)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "config file unreadable") {
+		t.Fatalf("directory config error = %v", err)
+	}
+	unreadable := filepath.Join(dir, "unreadable.json")
+	if err := os.WriteFile(unreadable, body, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(unreadable); err == nil || !strings.Contains(err.Error(), "config file unavailable") {
+		t.Fatalf("unreadable config error = %v", err)
+	}
+	empty := writeRaw(t, dir, "")
+	if _, err := Load(empty); err == nil || !strings.Contains(err.Error(), "size invalid") {
+		t.Fatalf("empty config error = %v", err)
+	}
+
+	base["key_file"] = "/tmp/key"
+	compact, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pad := maxConfigBytes - len(compact)
+	exact := writeRaw(t, dir, strings.Repeat(" ", pad)+string(compact))
+	cfg, err := Load(exact)
+	if err != nil {
+		t.Fatalf("exact max config rejected: %v", err)
+	}
+	if cfg.KeyFile != "/tmp/key" {
+		t.Fatalf("exact max config key_file = %q", cfg.KeyFile)
+	}
+	over := writeRaw(t, dir, " "+strings.Repeat(" ", pad)+string(compact))
+	if _, err := Load(over); err == nil || !strings.Contains(err.Error(), "size invalid") {
+		t.Fatalf("over max config error = %v", err)
+	}
+}
+
+func TestLoadJSONEntryErrorMessageVariants(t *testing.T) {
+	dir := configDir(t)
+	cases := []string{
+		`{`,
+		`{"listen": }`,
+		`{"listen": tru}`,
+		`{"allowed_peers": [}`,
+		`{"limits": {] }`,
+		`{"listen": "x",}`,
+		`["not-object"]`,
+		`{"listen": "x"} trailing`,
+	}
+	for _, body := range cases {
+		_, err := Load(writeRaw(t, dir, body))
+		if err == nil {
+			t.Fatalf("malformed JSON %q accepted", body)
+		}
+	}
+}
+
+func TestAllowedPeersErrorVariants(t *testing.T) {
+	peerA := testPeerID(t)
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"not array", `"x"`, "non-empty array"},
+		{"null", `null`, "non-empty array"},
+		{"object", `{}`, "non-empty array"},
+		{"empty", `[]`, "non-empty array"},
+		{"number entry", `[1]`, "non-empty strings"},
+		{"null entry", `[null]`, "non-empty strings"},
+		{"empty entry", `[""]`, "non-empty strings"},
+		{"invalid entry", `["not-a-peer"]`, "invalid peer ID"},
+		{"duplicate entry", `["` + peerA + `","` + peerA + `"]`, "duplicate peer ID"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"listen":"/ip4/127.0.0.1/tcp/4001/ws","announce":"` + placeholderAnnounce + `","key_file":"/tmp/k","management_listen":"127.0.0.1:4101","allowed_peers":` + tc.raw + `}`
+			_, err := Load(writeRaw(t, configDir(t), body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLimitsBoundaryAndTypeErrors(t *testing.T) {
+	minLimits := map[string]any{
+		"reservation_ttl_seconds": 1, "max_reservations": 1, "max_reservations_per_peer": 1,
+		"max_reservations_per_ip": 1, "max_circuits_per_peer": 1, "circuit_duration_seconds": 1,
+		"circuit_bytes": 1, "buffer_size": 512, "max_streams": 1, "max_connections": 1,
+		"max_memory_bytes": 1 << 20,
+	}
+	maxLimits := map[string]any{
+		"reservation_ttl_seconds": 604800, "max_reservations": 4096, "max_reservations_per_peer": 64,
+		"max_reservations_per_ip": 4096, "max_circuits_per_peer": 256, "circuit_duration_seconds": 86400,
+		"circuit_bytes": int64(1 << 30), "buffer_size": 65536, "max_streams": 65536, "max_connections": 65536,
+		"max_memory_bytes": int64(8 << 30),
+	}
+	for name, limits := range map[string]map[string]any{"min": minLimits, "max": maxLimits} {
+		t.Run(name, func(t *testing.T) {
+			m := baseConfig(t)
+			m["limits"] = limits
+			if _, err := Load(writeJSON(t, configDir(t), m)); err != nil {
+				t.Fatalf("%s limits rejected: %v", name, err)
+			}
+		})
+	}
+	belowMin := map[string]any{
+		"reservation_ttl_seconds": 0, "max_reservations": 0, "max_reservations_per_peer": 0,
+		"max_reservations_per_ip": 0, "max_circuits_per_peer": 0, "circuit_duration_seconds": 0,
+		"circuit_bytes": 0, "buffer_size": 511, "max_streams": 0, "max_connections": 0,
+		"max_memory_bytes": (1 << 20) - 1,
+	}
+	aboveMax := map[string]any{
+		"reservation_ttl_seconds": 604801, "max_reservations": 4097, "max_reservations_per_peer": 65,
+		"max_reservations_per_ip": 4097, "max_circuits_per_peer": 257, "circuit_duration_seconds": 86401,
+		"circuit_bytes": (1 << 30) + 1, "buffer_size": 65537, "max_streams": 65537, "max_connections": 65537,
+		"max_memory_bytes": (8 << 30) + 1,
+	}
+	for name, limits := range map[string]map[string]any{"below": belowMin, "above": aboveMax} {
+		for key, value := range limits {
+			t.Run(name+" "+key, func(t *testing.T) {
+				m := baseConfig(t)
+				m["limits"] = map[string]any{key: value}
+				_, err := Load(writeJSON(t, configDir(t), m))
+				if err == nil || !strings.Contains(err.Error(), "out of range") {
+					t.Fatalf("limit %s=%v error = %v", key, value, err)
+				}
+			})
+		}
+	}
+	for _, bad := range []any{"1", true, nil, 1.5, map[string]any{}} {
+		m := baseConfig(t)
+		m["limits"] = map[string]any{"max_streams": bad}
+		_, err := Load(writeJSON(t, configDir(t), m))
+		if err == nil || !strings.Contains(err.Error(), "must be an integer") {
+			t.Fatalf("non-integer limit %v error = %v", bad, err)
+		}
+	}
+	badLimits := baseConfig(t)
+	badLimits["limits"] = []any{}
+	if _, err := Load(writeJSON(t, configDir(t), badLimits)); err == nil || !strings.Contains(err.Error(), "limits must be an object") {
+		t.Fatalf("array limits error = %v", err)
+	}
+}
+
+func TestAddressBoundaryVariants(t *testing.T) {
+	valid := []map[string]any{
+		{"listen": "/ip4/127.0.0.2/tcp/1/ws"},
+		{"listen": "/ip4/127.0.0.1/tcp/65535/ws"},
+		{"listen": "/ip6/::1/tcp/1/ws"},
+		{"announce": "/dns4/relay.p04.example/tcp/443/tls/ws"},
+		{"announce": "/dns6/relay.p04.example/tcp/443/tls/ws"},
+		{"announce": "/dns/RELAY.P04.EXAMPLE/tcp/443/tls/ws"},
+		{"announce": "/dns/" + strings.Repeat("a.", 123) + "example/tcp/443/tls/ws"},
+		{"announce": "/dns/relay.example/tcp/443/tls/ws"},
+		{"management_listen": "[::1]:4101"},
+		{"management_listen": "127.0.0.2:1"},
+		{"management_listen": "127.0.0.1:65535"},
+	}
+	for _, override := range valid {
+		m := baseConfig(t)
+		for k, v := range override {
+			m[k] = v
+		}
+		if _, err := Load(writeJSON(t, configDir(t), m)); err != nil {
+			t.Fatalf("valid override %v rejected: %v", override, err)
+		}
+	}
+	invalid := []map[string]any{
+		{"listen": "/ip4/127.0.0.1/tcp/65536/ws"},
+		{"listen": "/ip4/127.0.0.1/udp/4001/ws"},
+		{"listen": "/ip4/127.0.0.1/ws/tcp/4001"},
+		{"announce": "/dns/relay.p04.example/tcp/442/tls/ws"},
+		{"announce": "/dns/relay.p04.example/tcp/444/tls/ws"},
+		{"announce": "/dns/relay.p04.example/tcp/443/ws/tls"},
+		{"announce": "/dns/relay.p04.example./tcp/443/tls/ws"},
+		{"announce": "/dns/relay..p04.example/tcp/443/tls/ws"},
+		{"announce": "/dns/bad-.p04.example/tcp/443/tls/ws"},
+		{"announce": "/dns/" + strings.Repeat("a", 64) + ".p04.example/tcp/443/tls/ws"},
+		{"announce": "/dns/" + strings.Repeat("a.", 127) + "example/tcp/443/tls/ws"},
+		{"announce": "/dns/relay.home.arpa/tcp/443/tls/ws"},
+		{"announce": "/dns/relay.internal/tcp/443/tls/ws"},
+		{"announce": "/dns/relay.p04.example/tcp/443/tls/p2p/" + testPeerID(t)},
+		{"announce": "/dns/relay.p04.example/tcp/443/ws/ws"},
+		{"announce": "not/a/multiaddr"},
+		{"management_listen": "127.0.0.1:65536"},
+		{"management_listen": "127.0.0.1:1x"},
+		{"management_listen": "::1:4101"},
+		{"management_listen": ":4101"},
+		{"management_listen": "127.0.0.1:"},
+	}
+	for _, override := range invalid {
+		m := baseConfig(t)
+		for k, v := range override {
+			m[k] = v
+		}
+		if _, err := Load(writeJSON(t, configDir(t), m)); err == nil {
+			t.Fatalf("invalid override %v accepted", override)
+		}
+	}
+}

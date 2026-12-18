@@ -12,8 +12,14 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 )
 
+const signalChannelSize = 1
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(cliArgs(), os.Stdout, os.Stderr))
+}
+
+func cliArgs() []string {
+	return os.Args[1:]
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -73,10 +79,10 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serve:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "peer_id=%s\n", id.ID)
-	sigCh := make(chan os.Signal, 1)
+	sigCh := make(chan os.Signal, signalChannelSize)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigCh)
+	fmt.Fprintf(stdout, "peer_id=%s\n", id.ID)
 	<-sigCh
 	return 0
 }

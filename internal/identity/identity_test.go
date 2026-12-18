@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -33,6 +34,13 @@ func makeKey(t *testing.T, typ int) []byte {
 	return raw
 }
 
+func writeKeyFile(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 	dir := newTestDir(t)
 	keyPath := filepath.Join(dir, "identity.key")
@@ -54,6 +62,10 @@ func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read key: %v", err)
 	}
+	priv, err := crypto.UnmarshalPrivateKey(raw)
+	if err != nil || priv.Type() != crypto.Ed25519 {
+		t.Fatalf("key is not Ed25519: %v", err)
+	}
 	loaded, err := Load(keyPath)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -65,8 +77,8 @@ func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 		t.Fatalf("key type = %v, want Ed25519", loaded.Key.Type())
 	}
 	_, secondErr := Init(keyPath)
-	if secondErr == nil {
-		t.Fatal("second Init succeeded, want overwrite refusal")
+	if secondErr == nil || !strings.Contains(secondErr.Error(), "already exists") {
+		t.Fatalf("second Init error = %v, want already exists", secondErr)
 	}
 	after, err := os.ReadFile(keyPath)
 	if err != nil {
@@ -82,149 +94,162 @@ func TestInitCreatesPrivateIdentityAndRefusesOverwrite(t *testing.T) {
 	}
 }
 
+func TestInitCreatesMissingPrivateDirectory(t *testing.T) {
+	dir := newTestDir(t)
+	keyPath := filepath.Join(dir, "nested", "identity.key")
+	if _, err := Init(keyPath); err != nil {
+		t.Fatalf("Init in new nested dir: %v", err)
+	}
+	info, err := os.Lstat(filepath.Dir(keyPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("created dir mode = %v, want private", info.Mode().Perm())
+	}
+}
+
+func TestInitRejectsUncreatableDirectory(t *testing.T) {
+	dir := newTestDir(t)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	_, err := Init(filepath.Join(locked, "new", "identity.key"))
+	if err == nil || !strings.Contains(err.Error(), "create identity directory") {
+		t.Fatalf("Init in read-only dir error = %v", err)
+	}
+}
+
+func TestPathAndDirectoryRejections(t *testing.T) {
+	dir := newTestDir(t)
+	valid := makeKey(t, crypto.Ed25519)
+	fileDir := newTestDir(t)
+	parentFile := filepath.Join(fileDir, "not-a-dir")
+	writeKeyFile(t, parentFile, valid, 0o600)
+	linkDirOuter := newTestDir(t)
+	linkDir := filepath.Join(linkDirOuter, "link")
+	if err := os.Symlink(dir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	openDir := newTestDir(t)
+	if err := os.Chmod(openDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keyInOpenDir := filepath.Join(openDir, "identity.key")
+	writeKeyFile(t, keyInOpenDir, valid, 0o600)
+	validKeyPath := filepath.Join(dir, "valid.key")
+	writeKeyFile(t, validKeyPath, valid, 0o600)
+	existingSymlink := filepath.Join(dir, "existing-link")
+	if err := os.Symlink(validKeyPath, existingSymlink); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		path string
+		op   string
+		want string
+	}{
+		{"init empty path", "", "init", "absolute and clean"},
+		{"load empty path", "", "load", "absolute and clean"},
+		{"init relative path", "identity.key", "init", "absolute and clean"},
+		{"load relative path", "identity.key", "load", "absolute and clean"},
+		{"init dirty path", dir + "/./identity.key", "init", "absolute and clean"},
+		{"load dirty path", dir + "/./valid.key", "load", "absolute and clean"},
+		{"init root path", string(filepath.Separator), "init", "must name a file"},
+		{"load root path", string(filepath.Separator), "load", "must name a file"},
+		{"init parent file", filepath.Join(parentFile, "identity.key"), "init", "real directory"},
+		{"load parent file", filepath.Join(parentFile, "identity.key"), "load", "real directory"},
+		{"init symlink parent", filepath.Join(linkDir, "identity.key"), "init", "real directory"},
+		{"load symlink parent", filepath.Join(linkDir, "valid.key"), "load", "real directory"},
+		{"init open parent", filepath.Join(openDir, "identity.key"), "init", "permissions too open"},
+		{"load open parent", keyInOpenDir, "load", "permissions too open"},
+		{"init existing symlink", existingSymlink, "init", "already exists"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.op == "init" {
+				_, err = Init(tc.path)
+			} else {
+				_, err = Load(tc.path)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s error = %v, want substring %q", tc.name, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsUnsafeOrInvalidIdentity(t *testing.T) {
 	validKey := makeKey(t, crypto.Ed25519)
 	secpKey := makeKey(t, crypto.Secp256k1)
-
-	makeCase := func(t *testing.T, prepare func(t *testing.T, keyPath string)) string {
-		t.Helper()
-		dir := newTestDir(t)
-		keyPath := filepath.Join(dir, "identity.key")
-		prepare(t, keyPath)
-		return keyPath
-	}
+	linkTargetDir := newTestDir(t)
+	linkTarget := filepath.Join(linkTargetDir, "target.key")
+	writeKeyFile(t, linkTarget, validKey, 0o600)
 
 	cases := []struct {
 		name    string
 		prepare func(t *testing.T, keyPath string)
+		want    string
 	}{
-		{"missing", func(t *testing.T, keyPath string) {}},
+		{"missing", func(t *testing.T, keyPath string) {}, "unavailable"},
 		{"bad permissions", func(t *testing.T, keyPath string) {
-			if err := os.WriteFile(keyPath, validKey, 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}},
+			writeKeyFile(t, keyPath, validKey, 0o644)
+		}, "permissions must be 0600"},
 		{"symlink", func(t *testing.T, keyPath string) {
-			target := filepath.Join(newTestDir(t), "target.key")
-			if err := os.WriteFile(target, validKey, 0o600); err != nil {
+			if err := os.Symlink(linkTarget, keyPath); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(target, keyPath); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"invalid content", func(t *testing.T, keyPath string) {
-			if err := os.WriteFile(keyPath, []byte("not a key"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"non ed25519", func(t *testing.T, keyPath string) {
-			if err := os.WriteFile(keyPath, secpKey, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"empty file", func(t *testing.T, keyPath string) {
-			if err := os.WriteFile(keyPath, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		}, "regular file"},
 		{"directory", func(t *testing.T, keyPath string) {
-			if err := os.Mkdir(keyPath, 0o600); err != nil {
+			if err := os.Mkdir(keyPath, 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}},
-		{"oversized content", func(t *testing.T, keyPath string) {
-			if err := os.WriteFile(keyPath, bytes.Repeat([]byte{1}, 5000), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"unsafe parent dir", func(t *testing.T, keyPath string) {
-			if err := os.Chmod(filepath.Dir(keyPath), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(keyPath, validKey, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		}, "regular file"},
+		{"invalid content", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, []byte("synthetic bad identity"), 0o600)
+		}, "not a valid Ed25519 key"},
+		{"non ed25519", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, secpKey, 0o600)
+		}, "not a valid Ed25519 key"},
+		{"empty file", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, nil, 0o600)
+		}, "identity file empty"},
+		{"one byte file", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, []byte{1}, 0o600)
+		}, "not a valid Ed25519 key"},
+		{"exact max invalid", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, bytes.Repeat([]byte{1}, maxIdentityBytes), 0o600)
+		}, "not a valid Ed25519 key"},
+		{"over max", func(t *testing.T, keyPath string) {
+			writeKeyFile(t, keyPath, bytes.Repeat([]byte{1}, maxIdentityBytes+1), 0o600)
+		}, "too large"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			keyPath := makeCase(t, tc.prepare)
-			if _, err := Load(keyPath); err == nil {
-				t.Fatalf("Load(%s) succeeded, want failure", tc.name)
+			subDir := newTestDir(t)
+			keyPath := filepath.Join(subDir, "identity.key")
+			tc.prepare(t, keyPath)
+			_, err := Load(keyPath)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load(%s) error = %v, want substring %q", tc.name, err, tc.want)
 			}
 		})
 	}
-
-	t.Run("relative path", func(t *testing.T) {
-		if _, err := Load("identity.key"); err == nil {
-			t.Fatal("Load(relative) succeeded, want failure")
-		}
-	})
-	t.Run("dirty path", func(t *testing.T) {
-		dir := newTestDir(t)
-		keyPath := filepath.Join(dir, "identity.key")
-		if err := os.WriteFile(keyPath, validKey, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Load(dir + "/./identity.key"); err == nil {
-			t.Fatal("Load(dirty path) succeeded, want failure")
-		}
-	})
 }
 
-func TestInitRejectsUnsafePath(t *testing.T) {
-	t.Run("relative path", func(t *testing.T) {
-		if _, err := Init("identity.key"); err == nil {
-			t.Fatal("Init(relative) succeeded, want failure")
-		}
-	})
-	t.Run("unsafe parent dir", func(t *testing.T) {
-		dir := newTestDir(t)
-		if err := os.Chmod(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		keyPath := filepath.Join(dir, "identity.key")
-		if _, err := Init(keyPath); err == nil {
-			t.Fatal("Init in group-readable dir succeeded, want failure")
-		}
-		if _, err := os.Lstat(keyPath); !os.IsNotExist(err) {
-			t.Fatalf("identity file was created in unsafe dir: %v", err)
-		}
-	})
-	t.Run("symlink parent dir", func(t *testing.T) {
-		outer := newTestDir(t)
-		realDir := newTestDir(t)
-		linkDir := filepath.Join(outer, "link")
-		if err := os.Symlink(realDir, linkDir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Init(filepath.Join(linkDir, "identity.key")); err == nil {
-			t.Fatal("Init via symlinked dir succeeded, want failure")
-		}
-	})
-	t.Run("existing symlink target", func(t *testing.T) {
-		dir := newTestDir(t)
-		target := filepath.Join(dir, "target")
-		keyPath := filepath.Join(dir, "identity.key")
-		if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, keyPath); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Init(keyPath); err == nil {
-			t.Fatal("Init over symlink succeeded, want failure")
-		}
-	})
-	t.Run("parent is file", func(t *testing.T) {
-		dir := newTestDir(t)
-		blocker := filepath.Join(dir, "blocker")
-		if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Init(filepath.Join(blocker, "identity.key")); err == nil {
-			t.Fatal("Init with file parent succeeded, want failure")
-		}
-	})
+func TestWriteExclusiveErrors(t *testing.T) {
+	dir := newTestDir(t)
+	existing := filepath.Join(dir, "existing")
+	writeKeyFile(t, existing, []byte("x"), 0o600)
+	if err := writeExclusive(existing, []byte("y")); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("writeExclusive existing error = %v", err)
+	}
+	missingParent := filepath.Join(dir, "missing", "file")
+	if err := writeExclusive(missingParent, []byte("y")); err == nil || !strings.Contains(err.Error(), "create identity file") {
+		t.Fatalf("writeExclusive missing parent error = %v", err)
+	}
 }

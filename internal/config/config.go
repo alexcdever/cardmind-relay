@@ -171,7 +171,10 @@ func parseJSONObject(dec *json.Decoder) (map[string]any, error) {
 		out[key] = value
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') {
+	if err != nil {
+		return nil, errors.New("invalid config JSON")
+	}
+	if end != json.Delim('}') {
 		return nil, errors.New("invalid config JSON")
 	}
 	return out, nil
@@ -187,7 +190,10 @@ func parseJSONArray(dec *json.Decoder) ([]any, error) {
 		out = append(out, value)
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim(']') {
+	if err != nil {
+		return nil, errors.New("invalid config JSON")
+	}
+	if end != json.Delim(']') {
 		return nil, errors.New("invalid config JSON")
 	}
 	return out, nil
@@ -421,16 +427,16 @@ func parsePeers(root map[string]any) ([]peer.ID, error) {
 	if !ok || len(items) == 0 {
 		return nil, errors.New("allowed_peers must be a non-empty array")
 	}
+	return decodePeerList(items)
+}
+
+func decodePeerList(items []any) ([]peer.ID, error) {
 	ids := make([]peer.ID, 0, len(items))
 	seen := make(map[peer.ID]struct{}, len(items))
 	for _, item := range items {
-		text, ok := item.(string)
-		if !ok || text == "" {
-			return nil, errors.New("allowed_peers entries must be non-empty strings")
-		}
-		id, err := peer.Decode(text)
-		if err != nil || id == "" {
-			return nil, errors.New("allowed_peers contains invalid peer ID")
+		id, err := decodePeer(item)
+		if err != nil {
+			return nil, err
 		}
 		if _, dup := seen[id]; dup {
 			return nil, errors.New("allowed_peers contains duplicate peer ID")
@@ -439,6 +445,18 @@ func parsePeers(root map[string]any) ([]peer.ID, error) {
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+func decodePeer(item any) (peer.ID, error) {
+	text, ok := item.(string)
+	if !ok || text == "" {
+		return "", errors.New("allowed_peers entries must be non-empty strings")
+	}
+	id, err := peer.Decode(text)
+	if err != nil {
+		return "", errors.New("allowed_peers contains invalid peer ID")
+	}
+	return id, nil
 }
 
 func parseRootLimits(root map[string]any) (Limits, error) {
@@ -453,101 +471,85 @@ func parseRootLimits(root map[string]any) (Limits, error) {
 	return parseLimits(obj, DefaultLimits())
 }
 
+type limitRule struct {
+	key string
+	min int64
+	max int64
+}
+
+var limitRules = []limitRule{
+	{key: "reservation_ttl_seconds", min: 1, max: 604800},
+	{key: "max_reservations", min: 1, max: 4096},
+	{key: "max_reservations_per_peer", min: 1, max: 64},
+	{key: "max_reservations_per_ip", min: 1, max: 4096},
+	{key: "max_circuits_per_peer", min: 1, max: 256},
+	{key: "circuit_duration_seconds", min: 1, max: 86400},
+	{key: "circuit_bytes", min: 1, max: 1 << 30},
+	{key: "buffer_size", min: 512, max: 65536},
+	{key: "max_streams", min: 1, max: 65536},
+	{key: "max_connections", min: 1, max: 65536},
+	{key: "max_memory_bytes", min: 1 << 20, max: 8 << 30},
+}
+
 func parseLimits(obj map[string]any, base Limits) (Limits, error) {
 	if err := rejectUnknown(obj, limitFields); err != nil {
 		return Limits{}, err
 	}
-	if err := parseReservationLimits(obj, &base); err != nil {
-		return Limits{}, err
+	values := defaultLimitValues(base)
+	for _, rule := range limitRules {
+		raw, exists := obj[rule.key]
+		if !exists {
+			continue
+		}
+		value, err := parseLimitValue(raw, rule)
+		if err != nil {
+			return Limits{}, err
+		}
+		values[rule.key] = value
 	}
-	if err := parseCircuitLimits(obj, &base); err != nil {
-		return Limits{}, err
-	}
-	if err := parseResourceLimits(obj, &base); err != nil {
-		return Limits{}, err
-	}
+	base.ReservationTTL = time.Duration(values["reservation_ttl_seconds"]) * time.Second
+	base.MaxReservations = int(values["max_reservations"])
+	base.MaxReservationsPerPeer = int(values["max_reservations_per_peer"])
+	base.MaxReservationsPerIP = int(values["max_reservations_per_ip"])
+	base.MaxCircuitsPerPeer = int(values["max_circuits_per_peer"])
+	base.CircuitDuration = time.Duration(values["circuit_duration_seconds"]) * time.Second
+	base.CircuitBytes = values["circuit_bytes"]
+	base.BufferSize = int(values["buffer_size"])
+	base.MaxStreams = int(values["max_streams"])
+	base.MaxConnections = int(values["max_connections"])
+	base.MaxMemoryBytes = values["max_memory_bytes"]
 	return base, nil
 }
 
-func parseReservationLimits(obj map[string]any, base *Limits) error {
-	ttl, err := limitInt(obj, "reservation_ttl_seconds", int64(base.ReservationTTL/time.Second), 1, 604800)
-	if err != nil {
-		return err
+func defaultLimitValues(base Limits) map[string]int64 {
+	return map[string]int64{
+		"reservation_ttl_seconds": int64(base.ReservationTTL / time.Second),
+		"max_reservations": int64(base.MaxReservations),
+		"max_reservations_per_peer": int64(base.MaxReservationsPerPeer),
+		"max_reservations_per_ip": int64(base.MaxReservationsPerIP),
+		"max_circuits_per_peer": int64(base.MaxCircuitsPerPeer),
+		"circuit_duration_seconds": int64(base.CircuitDuration / time.Second),
+		"circuit_bytes": base.CircuitBytes,
+		"buffer_size": int64(base.BufferSize),
+		"max_streams": int64(base.MaxStreams),
+		"max_connections": int64(base.MaxConnections),
+		"max_memory_bytes": base.MaxMemoryBytes,
 	}
-	base.ReservationTTL = time.Duration(ttl) * time.Second
-	maxTotal, err := limitInt(obj, "max_reservations", int64(base.MaxReservations), 1, 4096)
-	if err != nil {
-		return err
-	}
-	base.MaxReservations = int(maxTotal)
-	maxPerPeer, err := limitInt(obj, "max_reservations_per_peer", int64(base.MaxReservationsPerPeer), 1, 64)
-	if err != nil {
-		return err
-	}
-	base.MaxReservationsPerPeer = int(maxPerPeer)
-	maxPerIP, err := limitInt(obj, "max_reservations_per_ip", int64(base.MaxReservationsPerIP), 1, 4096)
-	if err != nil {
-		return err
-	}
-	base.MaxReservationsPerIP = int(maxPerIP)
-	return nil
 }
 
-func parseCircuitLimits(obj map[string]any, base *Limits) error {
-	maxCircuits, err := limitInt(obj, "max_circuits_per_peer", int64(base.MaxCircuitsPerPeer), 1, 256)
-	if err != nil {
-		return err
-	}
-	base.MaxCircuitsPerPeer = int(maxCircuits)
-	duration, err := limitInt(obj, "circuit_duration_seconds", int64(base.CircuitDuration/time.Second), 1, 86400)
-	if err != nil {
-		return err
-	}
-	base.CircuitDuration = time.Duration(duration) * time.Second
-	circuitBytes, err := limitInt(obj, "circuit_bytes", base.CircuitBytes, 1, 1<<30)
-	if err != nil {
-		return err
-	}
-	base.CircuitBytes = circuitBytes
-	bufferSize, err := limitInt(obj, "buffer_size", int64(base.BufferSize), 512, 65536)
-	if err != nil {
-		return err
-	}
-	base.BufferSize = int(bufferSize)
-	return nil
-}
+const zeroLimitValue int64 = 0
 
-func parseResourceLimits(obj map[string]any, base *Limits) error {
-	maxStreams, err := limitInt(obj, "max_streams", int64(base.MaxStreams), 1, 65536)
-	if err != nil {
-		return err
-	}
-	base.MaxStreams = int(maxStreams)
-	maxConns, err := limitInt(obj, "max_connections", int64(base.MaxConnections), 1, 65536)
-	if err != nil {
-		return err
-	}
-	base.MaxConnections = int(maxConns)
-	maxMemory, err := limitInt(obj, "max_memory_bytes", base.MaxMemoryBytes, 1<<20, 8<<30)
-	if err != nil {
-		return err
-	}
-	base.MaxMemoryBytes = maxMemory
-	return nil
-}
-
-func limitInt(obj map[string]any, key string, def, min, max int64) (int64, error) {
-	raw, ok := obj[key]
-	if !ok {
-		return def, nil
-	}
+func parseLimitValue(raw any, rule limitRule) (int64, error) {
 	number, ok := raw.(json.Number)
 	if !ok {
-		return 0, fmt.Errorf("limit %q must be an integer", key)
+		return zeroLimitValue, fmt.Errorf("limit %q must be an integer", rule.key)
 	}
 	value, err := strconv.ParseInt(number.String(), 10, 64)
-	if err != nil || value < min || value > max {
-		return 0, fmt.Errorf("limit %q out of range", key)
+	if err != nil {
+		return zeroLimitValue, fmt.Errorf("limit %q must be an integer", rule.key)
+	}
+	if value < rule.min || value > rule.max {
+		return zeroLimitValue, fmt.Errorf("limit %q out of range", rule.key)
 	}
 	return value, nil
 }
