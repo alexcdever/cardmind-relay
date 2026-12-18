@@ -86,7 +86,7 @@
 - `listen` 与 `dial` 都接受 `-key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<relayPeerID>> -peer <预期对端 PeerID> -timeout <时长> [-ca <临时 PEM CA>]`；`dial` 另有 `-bytes <载荷字节数>`（默认 4096，范围 64–131072，双向总流量低于服务默认单方向 1 MiB 限额）。
 - `-relay` 只接受 TLS+WS 形态：公网 `/dns/<占位域名>/tcp/443/tls/ws/p2p/<R>`，或本机反代 `/ip4/127.0.0.1/tcp/<临时端口>/tls/sni/<占位域名>/ws/p2p/<R>`；拒绝明文 WS、缺 TLS、HTTP 路径组件、缺失或多余 relay PeerID、错误端口/身份、非公网保留用途域。`-timeout` 范围 1s–300s，非法参数与缺失参数退出码 2；运行/验证失败非零；不提供跳过 TLS 校验的开关。不传 `-ca` 使用系统根证书，`-ca` 仅本机测试用。
 - 退出码：参数/用法错误 2；身份、配置、TLS、voucher、连接、回显/确认、超时等运行失败 1；成功 0。
-- 输出：stdout 每行一个可机读 JSON 对象（`listen` 先输出 ready 事件行，再等待；成功后输出结果行；`dial` 成功输出结果行），包含 `role`、`peer`、`remote_peer`、`relay`、`relay_addr`（不含敏感内容）、`path`、`limited`、`transport`、`security`、`listen_addrs`、`sent_bytes`、`received_bytes`、`echoed_bytes`、`verified` 等字段；不含载荷内容、私钥或 voucher 原文。stderr 仅输出简短状态/错误，不输出敏感内容。
+- 输出：stdout 每行一个可机读 JSON 对象（`listen` 先输出 ready 事件行，再等待；成功后输出结果行；`dial` 成功输出结果行），包含 `role`、`peer`、`remote_peer`、`relay`、`relay_addr`（不含敏感内容）、`path`、`limited`、`transport`、`security`、`connstate_transport`、`connstate_security`、`listen_addrs`、`sent_bytes`、`received_bytes`、`echoed_bytes`、`verified` 等字段；`transport`/`security` 为逻辑路径与 host Noise-only 协商配置（由入站安全状态验证），`connstate_*` 为从 `Conn.ConnState()` 原样复制的权威原始实测（listen `tcp`/`/noise`，dial `p2p-circuit`/空）；不含载荷内容、私钥或 voucher 原文。stderr 仅输出简短状态/错误，不输出敏感内容。
 
 ### 7.3 验收标准（p04-probe）
 

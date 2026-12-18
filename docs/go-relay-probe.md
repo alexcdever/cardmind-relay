@@ -78,7 +78,7 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 ### 3.4 result 事件字段（交换成功）
 
 ```json
-{"event":"result","role":"dial","peer":"<B>","remote_peer":"<A>","relay":"<R>","path":"/p2p-circuit","limited":true,"transport":"p2p-circuit","security":"/noise","listen_addrs":[],"sent_bytes":4096,"received_bytes":4233,"echoed_bytes":4233,"verified":true}
+{"event":"result","role":"dial","peer":"<B>","remote_peer":"<A>","relay":"<R>","path":"/p2p-circuit","limited":true,"transport":"p2p-circuit","security":"/noise","connstate_transport":"p2p-circuit","connstate_security":"","listen_addrs":[],"sent_bytes":4096,"received_bytes":4233,"echoed_bytes":4233,"verified":true}
 ```
 
 | 字段 | 含义 |
@@ -87,15 +87,17 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 | `peer` / `remote_peer` / `relay` | 本端、对端与中继的公开 PeerID |
 | `path` | 固定 `/p2p-circuit`；连接 `RemoteMultiaddr` 含 `/p2p-circuit` |
 | `limited` | 必须为 `true`；连接 `Stat().Limited` 为 true |
-| `transport` | 实际校验的受限中继路径 `p2p-circuit`（出站 `ConnState().Transport` 直接验证；入站同时校验受限、电路路径与 Noise 安全层） |
-| `security` | `/noise`；入站端要求 `ConnState().Security == /noise`，探针 host 只启用 Noise |
+| `transport` | 经 `RemoteMultiaddr` 的电路路径与 `ConnState().Transport` 验证后的逻辑电路路径，固定 `p2p-circuit`（入站上游原始 transport 可为 `tcp` 或 `p2p-circuit`，出站要求原始为 `p2p-circuit`）；不是原始 `ConnState` 字段，原始实测见 `connstate_transport` |
+| `security` | 探针 host 仅启用 Noise 的协商配置标识 `/noise`；入站要求 `ConnState().Security == /noise` 后才报告，出站依赖 host 仅 Noise 配置与入站验证，不能视为 outbound 原始 `ConnState.Security`；原始实测见 `connstate_security` |
+| `connstate_transport` | 从本端 `Conn.ConnState().Transport` 原样复制的权威实测值：`listen` 为 `tcp`、`dial` 为 `p2p-circuit` |
+| `connstate_security` | 从本端 `Conn.ConnState().Security` 原样复制的权威实测值：`listen` 为 `/noise`、`dial` 为空字符串 `""`（JSON 中保留该字段）；不因逻辑 `security` 为 `/noise` 而改写原始值 |
 | `listen_addrs` | 直接监听地址列表；探针 host 只有 `/p2p-circuit` 监听，无直连地址，因此为 `[]` |
 | `sent_bytes` | 本端生成的合成载荷字节数（A 的长度 = B 长度 + 137） |
 | `received_bytes` | 收到的对方合成载荷字节数 |
 | `echoed_bytes` | 本端回显并校验的对方载荷字节数（A 回显 B 载荷；B 回显 A 载荷） |
 | `verified` | 完整回显/长度/确认握手成功 |
 
-两端载荷均为随机合成数据并带固定合成标记（仅用于测试/日志扫描），长度不同；不写盘、不打印内容。
+原始字段是权威实测；`transport` 与 `security` 保留原有名称与逻辑断言含义，二者不可混同。两端载荷均为随机合成数据并带固定合成标记（仅用于测试/日志扫描），长度不同；不写盘、不打印内容。
 
 ## 4. 两端分机执行顺序与命令
 
@@ -153,7 +155,7 @@ A 在校验预留 voucher、限额与公告地址后向 stdout 打印 ready JSON
   -peer <A> -timeout 25s -ca /tmp/test-ca.pem
 ```
 
-先确认 A 已输出 ready 行，再执行 B；B 完成后两端都应退出 0。脚本必须**同时检查两端退出码与 stdout JSON**（`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`、`listen_addrs=[]`、`verified=true`），并检查服务指标：拨号前转发为 0，成功后转发连接数与双向字节增加；结束后回收两端与中继进程。
+先确认 A 已输出 ready 行，再执行 B；B 完成后两端都应退出 0。脚本必须**同时检查两端退出码与 stdout JSON**（`path=/p2p-circuit`、`limited=true`、`transport=p2p-circuit`、`security=/noise`、`connstate_transport`/`connstate_security` 分别为 `listen` 的 `tcp`/`/noise` 与 `dial` 的 `p2p-circuit`/空字符串、`listen_addrs=[]`、`verified=true`），并检查服务指标：拨号前转发为 0，成功后转发连接数与双向字节增加；结束后回收两端与中继进程。
 
 ## 5. 本机 TLS 终止 + 精确 `/` Upgrade 反代（等效实测）
 
@@ -168,7 +170,7 @@ A 在校验预留 voucher、限额与公告地址后向 stdout 打印 ready JSON
 
 - host 仅启用 WebSocket 传输与 Noise 安全层；`NoListenAddrs`，直接监听地址为空（只存在 `/p2p-circuit` 电路监听）；不启用 mDNS、bootstrap、发现、自动中继或 NAT 穿透/自动转发。
 - ConnectionGater 仅允许：到指定中继基础 WSS 地址（公网解析后的同域名 443/tls/sni 形式或本机回环精确地址）的拨号，以及到预期对端、经指定中继的 `/p2p-circuit` 拨号；拒绝其他 Peer、其他中继/地址、未带电路的直连地址；入站只接受带电路的连接且通过 `InterceptSecured` 只允许预期对端。
-- 建立交换流时使用 `network.WithAllowLimitedConn` 与 `network.WithNoDial`，避免已有受限连接时 libp2p 重新发起直连拨号；两端都校验对方 PeerID、`Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、出站 transport 与实际路径；入站再校验 `Security=/noise`。
+- 建立交换流时使用 `network.WithAllowLimitedConn` 与 `network.WithNoDial`，避免已有受限连接时 libp2p 重新发起直连拨号；两端都校验对方 PeerID、`Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、逻辑 `transport` 与实际路径；入站再校验 `Security=/noise`。结果 JSON 同时原样输出 `connstate_transport` 与 `connstate_security` 作为权威原始实测（`listen` 端 `tcp`/`/noise`，`dial` 端 `p2p-circuit`/空），逻辑 `transport`/`security` 不得改写这些原始值。
 - 交换协议（`/cardmind/p04/probe/1.0.0`）：B 发送自身随机合成载荷（带标记）；A 完整读取后发送不同长度随机载荷并回显 B 载荷；B 逐字节比较回显、校验 A 载荷标记与长度后回显 A 载荷并发送带长度校验的 verified 帧；A 校验回显与长度后发 confirmed；B 收确认后发 done 并等待 A 的 final-ack；A 收到 done 后发 final-ack，随后 A/B 以 `CloseWrite` + 等待 EOF 的顺序关闭交换流，确保最终帧送达后才关闭 host。任何截断、错帧、分歧回显、长度不符、确认/完成/final-ack 缺失或超时都返回非零；listener 同时监听中继断开事件并尽快非零退出。
 - 服务 `/metrics` 只增加预留与真实转发类指标；服务日志、服务工作目录/TMPDIR、探针工作目录/TMPDIR 与输出中不出现合成载荷标记、私钥或 voucher 原文（进程结束后清理）。
 
@@ -190,7 +192,7 @@ CardMind 现有 `p04node` 是 TCP-only、可直连、带 mDNS 的本地验收节
 3. **移除发现/自动中继**：删除 `-mdns`、`-mdns-service`、`-mdns-timeout` 与 `mdns.NewMdnsService`、bootstrap/发现/自动中继相关入口；只接受显式 WSS relay multiaddr（含 `/p2p/<relayPeerID>`）。
 4. **严格 WSS 地址与 TLS**：公网形态 `/dns/<占位域名>/tcp/443/tls/ws/p2p/<R>`（`/dns4`/`/dns6` 可接受），本机反代 `/ip4/127.0.0.1/tcp/<port>/tls/sni/<占位域名>/ws/p2p/<R>`；拒绝明文 WS、缺 TLS、HTTP 路径、缺/多余 PeerID、错误端口/身份；不提供跳过校验开关；`-ca` 仅本机测试；启动时清空 `HTTP(S)_PROXY`/`ALL_PROXY` 等代理环境变量。
 5. **连接门禁**：新增 ConnectionGater：拨号仅允许指定中继基础地址（含公网 DNS 解析后的同域名 SNI 形式）与到预期对端经该中继的 `/p2p-circuit` 电路地址，拒绝其他 Peer/中继/直连地址；入站拒绝非预期 Peer；电路入站只接受 `/p2p-circuit` 路径。
-6. **受限连接流**：打开交换流时同时使用 `WithAllowLimitedConn` 与 `WithNoDial`；两端校验对端 PeerID、`Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、实际 transport 与入站 `Security=/noise`；禁止缺失 `WithNoDial` 导致重新直连。
+6. **受限连接流**：打开交换流时同时使用 `WithAllowLimitedConn` 与 `WithNoDial`；两端校验对端 PeerID、`Limited=true`、`RemoteMultiaddr` 含 `/p2p-circuit`、逻辑 transport 与入站 `Security=/noise`，并原样输出 `connstate_transport`/`connstate_security` 原始实测字段；禁止缺失 `WithNoDial` 导致重新直连。
 7. **身份与输出**：复用 0600/0700 私钥文件与公开 PeerID 输出，不覆盖、不打印私钥；分机只交换公开 PeerID；支持重启加载同 PeerID；拒绝不安全目录/路径/符号链接。
 8. **预留与 voucher**：保留预留握手但校验服务返回的 voucher 由配置 relay PeerID 签名、`Relay`/`Peer` 匹配、到期有效、限额非零；公告地址必须只有公网 DNS+443+TLS+WS（含 `/p2p/<R>`）且与占位域名一致，不含回环/IP/私网；校验通过后才输出 ready。
 9. **交换协议与退出语义**：保留有界帧与严格读完整再回复语义；双向随机合成载荷不同长度、逐字节回显与长度确认；A 仅在 B 确认校验成功后退出 0，B 完整校验后退出 0；截断、分歧回显、缺确认/Done、超时、中继断开均非零退出且不输出成功帧；失败时 `stream.Reset()`。
