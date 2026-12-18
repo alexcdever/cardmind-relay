@@ -125,3 +125,44 @@ func TestStrictConfigFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictConfigErrorsDoNotEchoFieldNames(t *testing.T) {
+	bin := relayBinary(t)
+	baseDir := t.TempDir()
+	if err := os.Chmod(baseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(baseDir, "identity.key")
+	if _, stderr, code := runCLI(t, bin, "init", "-key", keyPath); code != 0 {
+		t.Fatalf("init failed: %d %s", code, stderr)
+	}
+	peerA := validPeerString(t)
+	marker := "p04-field-name-secret-marker-8f2c"
+	base := fmt.Sprintf(`"listen":"/ip4/127.0.0.1/tcp/43101/ws","announce":"/dns/relay.p04.example/tcp/443/tls/ws","key_file":%q,"management_listen":"127.0.0.1:43102","allowed_peers":[%q]`, keyPath, peerA)
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"unknown top-level field", "{" + base + fmt.Sprintf(`,"%s":"synthetic-value"}`, marker)},
+		{"unknown limits field", "{" + base + fmt.Sprintf(`,"limits":{"%s":1}}`, marker)},
+		{"duplicate field", "{" + base + fmt.Sprintf(`,"%s":1,"%s":2}`, marker, marker)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := filepath.Join(baseDir, "relay.json")
+			if err := os.WriteFile(cfgPath, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			stdout, stderr, code, timedOut := boundedCLI(t, bin, 2*time.Second, "serve", "-config", cfgPath)
+			if timedOut || code <= 0 {
+				t.Fatalf("serve did not actively reject %s: code=%d timedOut=%v stdout=%q stderr=%q", tc.name, code, timedOut, stdout, stderr)
+			}
+			if strings.Contains(stdout, "peer_id=") {
+				t.Fatalf("serve started for %s: %q", tc.name, stdout)
+			}
+			if strings.Contains(stdout, marker) || strings.Contains(stderr, marker) {
+				t.Fatalf("serve output echoed user field name for %s: stdout=%q stderr=%q", tc.name, stdout, stderr)
+			}
+		})
+	}
+}
