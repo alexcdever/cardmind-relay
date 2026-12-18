@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
@@ -117,7 +118,7 @@ func validateAnnouncement(rawAddrs [][]byte, relay RelayAddr) ([]string, error) 
 		return nil, errors.New("reservation announcement not public DNS+443+tls+ws")
 	}
 	host, err := addr.ValueForProtocol(protos[0].Code)
-	if err != nil || validatePublicDomain(host) != nil || !equalFoldASCII(host, relay.Domain) {
+	if err != nil || validatePublicDomain(host) != nil || !strings.EqualFold(host, relay.Domain) {
 		return nil, errors.New("reservation announcement domain invalid")
 	}
 	port, err := addr.ValueForProtocol(ma.P_TCP)
@@ -137,23 +138,4 @@ func validateAnnouncement(rawAddrs [][]byte, relay RelayAddr) ([]string, error) 
 
 func isAnnounceDNSProto(code, expected int) bool {
 	return isDNSProtocol(code) && code == expected
-}
-
-func equalFoldASCII(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		ca, cb := a[i], b[i]
-		if ca >= 'A' && ca <= 'Z' {
-			ca += 'a' - 'A'
-		}
-		if cb >= 'A' && cb <= 'Z' {
-			cb += 'a' - 'A'
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
 }
