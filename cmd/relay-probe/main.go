@@ -13,7 +13,11 @@ import (
 
 func main() {
 	probe.ClearProxyEnv()
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(cliArgs(), os.Stdout, os.Stderr))
+}
+
+func cliArgs() []string {
+	return os.Args[1:]
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

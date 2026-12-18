@@ -2,6 +2,7 @@ package probe
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -42,6 +43,16 @@ func (w *shortWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type oneByteWriter struct{ n int }
+
+func (w *oneByteWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	w.n++
+	return 1, nil
+}
+
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("rand failed") }
@@ -63,21 +74,39 @@ func TestFrameReadWriteAndErrors(t *testing.T) {
 	if err != nil || typ != frameDone || len(payload) != 0 {
 		t.Fatalf("empty roundtrip typ=%d payload=%q err=%v", typ, payload, err)
 	}
+	buf.Reset()
+	if err := writeFrame(&buf, frameBData, []byte{'x'}); err != nil {
+		t.Fatal(err)
+	}
+	typ, payload, err = readFrame(&buf)
+	if err != nil || typ != frameBData || len(payload) != 1 || payload[0] != 'x' {
+		t.Fatalf("one-byte roundtrip typ=%d payload=%q err=%v", typ, payload, err)
+	}
+	if err := writeFrame(io.Discard, frameBData, make([]byte, maxFramePayload)); err != nil {
+		t.Fatalf("max-size frame write rejected: %v", err)
+	}
 	if err := writeFrame(io.Discard, frameBData, make([]byte, maxFramePayload+1)); err == nil {
 		t.Fatal("oversize frame write accepted")
+	}
+	maxBuf := make([]byte, frameHeaderSize+maxFramePayload)
+	maxBuf[0] = frameBData
+	binary.BigEndian.PutUint32(maxBuf[1:], uint32(maxFramePayload))
+	payload, err = readExpectedFrame(bytes.NewReader(maxBuf), frameBData, "missing")
+	if err != nil || len(payload) != maxFramePayload {
+		t.Fatalf("max-size frame read failed: len=%d err=%v", len(payload), err)
 	}
 	oversize := make([]byte, frameHeaderSize)
 	oversize[0] = frameBData
 	oversize[1], oversize[2], oversize[3], oversize[4] = 0x00, 0x10, 0x00, 0x01
-	if _, _, err := readFrame(bytes.NewReader(oversize)); err == nil {
-		t.Fatal("oversize frame read accepted")
+	if typ, payload, err := readFrame(bytes.NewReader(oversize)); err == nil || typ != 0 || payload != nil {
+		t.Fatalf("oversize frame read = %d/%v/%v", typ, payload, err)
 	}
-	if _, _, err := readFrame(bytes.NewReader([]byte{frameBData, 0, 0})); err == nil {
-		t.Fatal("truncated header accepted")
+	if typ, payload, err := readFrame(bytes.NewReader([]byte{frameBData, 0, 0})); err == nil || typ != 0 || payload != nil {
+		t.Fatalf("truncated header read = %d/%v/%v", typ, payload, err)
 	}
 	trunc := []byte{frameBData, 0, 0, 0, 5, 'a', 'b'}
-	if _, _, err := readFrame(bytes.NewReader(trunc)); err == nil {
-		t.Fatal("truncated payload accepted")
+	if typ, payload, err := readFrame(bytes.NewReader(trunc)); err == nil || typ != 0 || payload != nil {
+		t.Fatalf("truncated payload read = %d/%v/%v", typ, payload, err)
 	}
 	if err := writeAll(&failWriter{failAfter: 2}, []byte("abcd")); err == nil {
 		t.Fatal("fail writer accepted")
@@ -88,6 +117,10 @@ func TestFrameReadWriteAndErrors(t *testing.T) {
 	sw := &shortWriter{}
 	if err := writeAll(sw, []byte("abcd")); err != nil || sw.calls != 2 {
 		t.Fatalf("short writer err=%v calls=%d", err, sw.calls)
+	}
+	ow := &oneByteWriter{}
+	if err := writeAll(ow, []byte("ab")); err != nil || ow.n != 2 {
+		t.Fatalf("one byte writer err=%v calls=%d", err, ow.n)
 	}
 }
 
@@ -109,6 +142,13 @@ func TestPayloadGenerationAndValidation(t *testing.T) {
 	if err := validatePayload(payload, "dial"); err != nil {
 		t.Fatalf("validatePayload: %v", err)
 	}
+	exact, err := newPayload(bytes.NewReader(nil), "dial", prefixLen)
+	if err != nil || len(exact) != prefixLen {
+		t.Fatalf("exact-prefix payload = %d, %v", len(exact), err)
+	}
+	if err := validatePayload(exact, "dial"); err != nil {
+		t.Fatalf("validatePayload exact prefix: %v", err)
+	}
 	if err := validatePayload(payload, "listen"); err == nil {
 		t.Fatal("payload accepted for wrong role")
 	}
@@ -126,13 +166,25 @@ func TestVerifiedControlFrame(t *testing.T) {
 	if err != nil || nB != 2048 || nA != 2185 {
 		t.Fatalf("parseVerified = %d/%d err=%v", nB, nA, err)
 	}
-	if _, _, err := parseVerified(payload[:15]); err == nil {
-		t.Fatal("short verified accepted")
+	if nb, na, err := parseVerified(payload[:15]); err == nil || nb != 0 || na != 0 {
+		t.Fatalf("short verified = %d/%d/%v", nb, na, err)
 	}
 	bad := append([]byte(nil), payload...)
 	bad[0] = 'X'
-	if _, _, err := parseVerified(bad); err == nil {
-		t.Fatal("bad verified magic accepted")
+	if nb, na, err := parseVerified(bad); err == nil || nb != 0 || na != 0 {
+		t.Fatalf("bad verified magic = %d/%d/%v", nb, na, err)
+	}
+	if err := checkVerified(makeVerified(10, 20), 10, 20); err != nil {
+		t.Fatalf("checkVerified valid: %v", err)
+	}
+	if err := checkVerified(makeVerified(11, 20), 10, 20); err == nil {
+		t.Fatal("checkVerified accepted wrong nB")
+	}
+	if err := checkVerified(makeVerified(10, 21), 10, 20); err == nil {
+		t.Fatal("checkVerified accepted wrong nA")
+	}
+	if err := checkVerified([]byte("bad"), 10, 20); err == nil {
+		t.Fatal("checkVerified accepted malformed frame")
 	}
 }
 
@@ -327,8 +379,12 @@ func TestListenerExchangeRejectsMisbehavingDialer(t *testing.T) {
 				tc.peer(t, s)
 				_ = s.Close()
 			}()
-			if _, err := runListenerExchange(c); err == nil {
+			_, err := runListenerExchange(c)
+			if err == nil {
 				t.Fatalf("runListenerExchange accepted %s", tc.name)
+			}
+			if tc.name == "missing verified" && !strings.Contains(err.Error(), "verified frame missing") {
+				t.Fatalf("missing verified error = %v", err)
 			}
 		})
 	}

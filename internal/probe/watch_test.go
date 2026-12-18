@@ -13,10 +13,20 @@ import (
 )
 
 type fakeSubscription struct {
-	out chan any
+	out    chan any
+	closed chan struct{}
 }
 
-func (s *fakeSubscription) Close() error    { return nil }
+func (s *fakeSubscription) Close() error {
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+		default:
+			close(s.closed)
+		}
+	}
+	return nil
+}
 func (s *fakeSubscription) Out() <-chan any { return s.out }
 func (s *fakeSubscription) Name() string    { return "fake" }
 func (s *fakeSubscription) String() string  { return "fake" }
@@ -44,7 +54,7 @@ func (h fakeHost) EventBus() event.Bus { return h.bus }
 func TestWatchRelayDisconnectSubscribesAndFilters(t *testing.T) {
 	relay := mustPeer(t, testPeerID(t))
 	other := mustPeer(t, testPeerID(t))
-	sub := &fakeSubscription{out: make(chan any, 4)}
+	sub := &fakeSubscription{out: make(chan any, 4), closed: make(chan struct{})}
 	h := fakeHost{bus: fakeBus{sub: sub}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -65,6 +75,11 @@ func TestWatchRelayDisconnectSubscribesAndFilters(t *testing.T) {
 	case <-lost:
 	case <-time.After(time.Second):
 		t.Fatal("watch did not report relay disconnect")
+	}
+	select {
+	case <-sub.closed:
+	case <-time.After(time.Second):
+		t.Fatal("watch did not finish after buffering disconnect event")
 	}
 	close(sub.out)
 }

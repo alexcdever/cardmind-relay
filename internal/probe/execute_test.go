@@ -21,9 +21,12 @@ import (
 
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	libp2p "github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
+	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	ws "github.com/libp2p/go-libp2p/p2p/transport/websocket"
@@ -279,6 +282,17 @@ func TestExecuteInProcessRelaySuccessAndFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("start host failure", func(t *testing.T) {
+		r := startInProcessRelay(t)
+		out, errBuf := &syncBuffer{}, &syncBuffer{}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		cfg := EndpointConfig{Role: "listen", Relay: r.relay, PeerID: idB.ID, Timeout: time.Second, CAPool: r.pool}
+		if code := Execute(ctx, cfg, out, errBuf); code != 1 || !strings.Contains(errBuf.String(), "start host") {
+			t.Fatalf("start host failure code=%d stderr=%q", code, errBuf.String())
+		}
+	})
+
 	t.Run("connect relay failure", func(t *testing.T) {
 		r := startInProcessRelay(t)
 		closed := freeTCPPort(t)
@@ -328,6 +342,132 @@ func TestWaitListenerStream(t *testing.T) {
 		t.Fatalf("timeout err = %v", err)
 	}
 }
+
+func TestWriteJSONLineDoesNotEscapeHTML(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteJSONLine(&buf, map[string]string{"x": "<tag>&"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "<tag>&") || strings.Contains(buf.String(), "\\u003c") {
+		t.Fatalf("WriteJSONLine escaped HTML: %q", buf.String())
+	}
+	if err := WriteJSONLine(failingWriter{}, map[string]string{"x": "y"}); err == nil {
+		t.Fatal("WriteJSONLine accepted failing writer")
+	}
+}
+
+func TestRunListenEndpointErrorBranches(t *testing.T) {
+	idA := loadTestIdentity(t, "a.key")
+	idB := loadTestIdentity(t, "b.key")
+	f := newVoucherFixture(t)
+	f.now = time.Now()
+	f.localID = idA.ID
+	rsvp, _ := f.validReservation(t)
+	status := pbv2.Status_OK
+	duration := uint32(300)
+	data := uint64(1 << 20)
+	resp := &pbv2.HopMessage{Type: pbv2.HopMessage_STATUS.Enum(), Status: &status, Reservation: rsvp, Limit: &pbv2.Limit{Duration: &duration, Data: &data}}
+	respBytes := encodeHopResponse(t, resp)
+	cfg := EndpointConfig{Role: "listen", ID: idA, Relay: f.relayAddr, PeerID: idB.ID, Timeout: time.Second}
+
+	t.Run("subscribe failure", func(t *testing.T) {
+		h := &fakeRunHost{bus: fakeBus{err: errors.New("bus down")}}
+		var out, errBuf bytes.Buffer
+		code := runListenEndpoint(context.Background(), &out, &errBuf, h, cfg)
+		if code != 1 || !strings.Contains(errBuf.String(), "subscribe relay events") {
+			t.Fatalf("subscribe failure code=%d stderr=%q", code, errBuf.String())
+		}
+	})
+	t.Run("reserve stream failure", func(t *testing.T) {
+		sub := &fakeSubscription{out: make(chan any, 1)}
+		h := &fakeRunHost{bus: fakeBus{sub: sub}, newStreamErr: errors.New("no stream")}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var out, errBuf bytes.Buffer
+		code := runListenEndpoint(ctx, &out, &errBuf, h, cfg)
+		if code != 1 || !strings.Contains(errBuf.String(), "listen: reserve:") {
+			t.Fatalf("reserve failure code=%d stderr=%q", code, errBuf.String())
+		}
+	})
+	t.Run("write ready failure", func(t *testing.T) {
+		sub := &fakeSubscription{out: make(chan any, 1)}
+		reserveStream := &fakeSessionStream{reader: bytes.NewReader(respBytes), writer: &bytes.Buffer{}}
+		h := &fakeRunHost{bus: fakeBus{sub: sub}, reserveStream: reserveStream}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var errBuf bytes.Buffer
+		code := runListenEndpoint(ctx, failingWriter{}, &errBuf, h, cfg)
+		if code != 1 || !strings.Contains(errBuf.String(), "listen: write ready:") {
+			t.Fatalf("write ready failure code=%d stderr=%q", code, errBuf.String())
+		}
+	})
+	t.Run("exchange failure", func(t *testing.T) {
+		sub := &fakeSubscription{out: make(chan any, 1)}
+		reserveStream := &fakeSessionStream{reader: bytes.NewReader(respBytes), writer: &bytes.Buffer{}}
+		h := &fakeRunHost{bus: fakeBus{sub: sub}, reserveStream: reserveStream}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var out, errBuf syncBuffer
+		done := make(chan int, 1)
+		go func() {
+			done <- runListenEndpoint(ctx, &out, &errBuf, h, cfg)
+		}()
+		waitContains(t, &out, `"event":"ready"`, time.Second)
+		badStream := &fakeSessionStream{netConn: fakeBadConn{}}
+		h.mu.Lock()
+		handler := h.handler
+		h.mu.Unlock()
+		if handler == nil {
+			t.Fatal("listener did not register stream handler")
+		}
+		handler(badStream)
+		select {
+		case code := <-done:
+			if code != 1 || !strings.Contains(errBuf.String(), "listen: exchange:") || !badStream.reset {
+				t.Fatalf("exchange failure code=%d stderr=%q reset=%v", code, errBuf.String(), badStream.reset)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("listener did not exit after exchange failure")
+		}
+	})
+}
+
+type fakeRunHost struct {
+	host.Host
+	bus           event.Bus
+	mu            sync.Mutex
+	handler       network.StreamHandler
+	newStreamErr  error
+	reserveStream network.Stream
+}
+
+func (h *fakeRunHost) SetStreamHandler(_ protocol.ID, handler network.StreamHandler) {
+	h.mu.Lock()
+	h.handler = handler
+	h.mu.Unlock()
+}
+
+func (h *fakeRunHost) EventBus() event.Bus { return h.bus }
+
+func (h *fakeRunHost) NewStream(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+	if h.newStreamErr != nil {
+		return nil, h.newStreamErr
+	}
+	return h.reserveStream, nil
+}
+
+type fakeBadConn struct {
+	network.Conn
+}
+
+func (fakeBadConn) ConnState() network.ConnectionState { return network.ConnectionState{} }
+func (fakeBadConn) RemotePeer() peer.ID                { return "" }
+func (fakeBadConn) Stat() network.ConnStats {
+	var st network.ConnStats
+	st.Limited = true
+	return st
+}
+func (fakeBadConn) RemoteMultiaddr() ma.Multiaddr { return ma.StringCast("/p2p-circuit") }
 
 func TestResultWritersAndWriteErrors(t *testing.T) {
 	id := loadTestIdentity(t, "writer.key")

@@ -73,14 +73,11 @@ func isResolvedPublicRelayBase(addr ma.Multiaddr, relay RelayAddr) bool {
 	if !resolvedRelayLayout(addr.Protocols()) {
 		return false
 	}
-	port, err := addr.ValueForProtocol(ma.P_TCP)
-	if err != nil || port != "443" {
+	port, _ := addr.ValueForProtocol(ma.P_TCP)
+	if port != "443" {
 		return false
 	}
-	sni, err := addr.ValueForProtocol(ma.P_SNI)
-	if err != nil {
-		return false
-	}
+	sni, _ := addr.ValueForProtocol(ma.P_SNI)
 	return strings.EqualFold(sni, relay.Domain)
 }
 

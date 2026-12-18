@@ -166,6 +166,26 @@ func TestValidateEndpointRejections(t *testing.T) {
 	_ = otherID
 }
 
+func TestArgParserHelpers(t *testing.T) {
+	timeout, cliErr := parseTimeoutArg("0s")
+	if cliErr == nil || timeout != 0 {
+		t.Fatalf("parseTimeoutArg error result = %v, %v", timeout, cliErr)
+	}
+	timeout, cliErr = parseTimeoutArg("2s")
+	if cliErr != nil || timeout != 2*time.Second {
+		t.Fatalf("parseTimeoutArg valid = %v, %v", timeout, cliErr)
+	}
+	if id, err := parsePeerArg(""); err == nil || id != "" {
+		t.Fatalf("parsePeerArg empty = %q, %v", id, err)
+	}
+	if _, err := parsePeerArg("not-a-peer"); err == nil {
+		t.Fatal("parsePeerArg accepted malformed peer")
+	}
+	if _, err := parseRelayArg("/dns/relay.example.com/tcp/443/ws/p2p/x"); err == nil {
+		t.Fatal("parseRelayArg accepted invalid relay")
+	}
+}
+
 func TestValidKeyPath(t *testing.T) {
 	cases := map[string]bool{
 		"":             false,

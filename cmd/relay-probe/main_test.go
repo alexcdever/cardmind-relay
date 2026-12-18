@@ -19,6 +19,16 @@ func runForTest(args ...string) (string, string, int) {
 	return stdout.String(), stderr.String(), code
 }
 
+func TestCliArgsDropsProgramName(t *testing.T) {
+	old := os.Args
+	os.Args = []string{"relay-probe", "keygen", "-key", "/abs/key"}
+	defer func() { os.Args = old }()
+	got := cliArgs()
+	if len(got) != 3 || got[0] != "keygen" || got[1] != "-key" || got[2] != "/abs/key" {
+		t.Fatalf("cliArgs = %v", got)
+	}
+}
+
 func TestRunUsageAndUnknownCommands(t *testing.T) {
 	cases := [][]string{
 		nil,
@@ -211,7 +221,7 @@ func TestRunEndpointFlagsAndRuntimeFailure(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("%s closed relay = %d, want 1; stderr=%q", role, code, stderr)
 		}
-		if stdout != "" || stderr == "" {
+		if stdout != "" || !strings.Contains(stderr, role+":") {
 			t.Fatalf("%s closed relay stdout=%q stderr=%q", role, stdout, stderr)
 		}
 	}

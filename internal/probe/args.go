@@ -148,7 +148,7 @@ func parseRelayArg(raw string) (RelayAddr, *CLIError) {
 
 func parsePeerArg(raw string) (peer.ID, *CLIError) {
 	peerID, err := peer.Decode(raw)
-	if err != nil || peerID == "" {
+	if err != nil {
 		return "", &CLIError{Code: 2, Message: "invalid -peer: malformed peer ID"}
 	}
 	return peerID, nil

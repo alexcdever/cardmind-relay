@@ -155,6 +155,84 @@ func TestParseRelayAddrRejectsInvalidForms(t *testing.T) {
 	}
 }
 
+func TestRelayLayoutHelpers(t *testing.T) {
+	proto := func(code int) ma.Protocol { return ma.ProtocolWithCode(code) }
+	publicBase := []ma.Protocol{proto(ma.P_DNS), proto(ma.P_TCP), proto(ma.P_TLS), proto(ma.P_WS), proto(ma.P_P2P)}
+	if !validPublicLayout(publicBase) {
+		t.Fatal("valid public layout rejected")
+	}
+	for i := 1; i < len(publicBase); i++ {
+		bad := append([]ma.Protocol(nil), publicBase...)
+		bad[i] = proto(ma.P_SNI)
+		if validPublicLayout(bad) {
+			t.Fatalf("public layout accepted wrong proto at %d", i)
+		}
+	}
+	loopBase := []ma.Protocol{proto(ma.P_IP4), proto(ma.P_TCP), proto(ma.P_TLS), proto(ma.P_SNI), proto(ma.P_WS), proto(ma.P_P2P)}
+	if !validLoopbackLayout(loopBase) {
+		t.Fatal("valid loopback layout rejected")
+	}
+	for i := 1; i < len(loopBase); i++ {
+		bad := append([]ma.Protocol(nil), loopBase...)
+		replacement := ma.P_DNS
+		if loopBase[i].Code == ma.P_DNS {
+			replacement = ma.P_TCP
+		}
+		bad[i] = proto(replacement)
+		if validLoopbackLayout(bad) {
+			t.Fatalf("loopback layout accepted wrong proto at %d", i)
+		}
+	}
+	if !isDNSProtocol(ma.P_DNS) || !isDNSProtocol(ma.P_DNS4) || !isDNSProtocol(ma.P_DNS6) || isDNSProtocol(ma.P_TCP) {
+		t.Fatal("isDNSProtocol decisions wrong")
+	}
+	if !isIPProtocol(ma.P_IP4) || !isIPProtocol(ma.P_IP6) || isIPProtocol(ma.P_TCP) {
+		t.Fatal("isIPProtocol decisions wrong")
+	}
+	relayID := testPeerID(t)
+	for _, port := range []string{"1", "443", "65535"} {
+		addr, err := ma.NewMultiaddr("/ip4/127.0.0.1/tcp/" + port + "/tls/sni/relay.example.com/ws/p2p/" + relayID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateLoopbackPort(addr); err != nil {
+			t.Fatalf("port %s rejected: %v", port, err)
+		}
+	}
+	for _, port := range []string{"0", "65536"} {
+		addr, err := ma.NewMultiaddr("/ip4/127.0.0.1/tcp/" + port + "/tls/sni/relay.example.com/ws/p2p/" + relayID)
+		if err != nil {
+			continue
+		}
+		if err := validateLoopbackPort(addr); err == nil {
+			t.Fatalf("port %s accepted", port)
+		}
+	}
+	if err := checkDomainShape(""); err == nil {
+		t.Fatal("empty domain shape accepted")
+	}
+	if err := checkDomainShape(strings.Repeat("a", 250) + ".com"); err == nil {
+		t.Fatal("254-char domain shape accepted")
+	}
+	if err := checkDomainShape("relay.example.com."); err == nil {
+		t.Fatal("trailing dot domain shape accepted")
+	}
+	if err := checkDomainShape("relay.example.com"); err != nil {
+		t.Fatalf("valid domain shape rejected: %v", err)
+	}
+	exact253 := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	if len(exact253) != 253 || checkDomainShape(exact253) != nil {
+		t.Fatalf("253-char domain rejected")
+	}
+	base, id, err := splitRelayPeer(ma.StringCast("/ip4/127.0.0.1/tcp/1/p2p/" + relayID))
+	if err != nil || base.String() != "/ip4/127.0.0.1/tcp/1" || id.String() != relayID {
+		t.Fatalf("splitRelayPeer valid = %v/%v/%v", base, id, err)
+	}
+	if _, _, err := splitRelayPeer(ma.StringCast("/ip4/127.0.0.1/tcp/1")); err == nil {
+		t.Fatal("splitRelayPeer accepted non-peer last component")
+	}
+}
+
 func TestValidatePublicDomainEdges(t *testing.T) {
 	valid := []string{"a.b", "relay.example.com", "x-y.example.com", "a1.example.com", "relay.example", "RELAY.EXAMPLE.COM"}
 	for _, host := range valid {

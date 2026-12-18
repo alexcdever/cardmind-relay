@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -11,10 +13,14 @@ import (
 
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/core/record"
 	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/proto"
+	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/util"
 	ma "github.com/multiformats/go-multiaddr"
 )
 
@@ -247,6 +253,9 @@ func TestValidateReservationRejectsBadVoucherLimitsAndAnnouncement(t *testing.T)
 			if err == nil {
 				t.Fatalf("ValidateReservation accepted invalid case %s", tc.name)
 			}
+			if tc.name == "missing voucher" && !strings.Contains(err.Error(), "voucher missing") {
+				t.Fatalf("missing voucher error = %v", err)
+			}
 			if strings.Contains(err.Error(), "voucher=AAAA") || bytes.Contains([]byte(err.Error()), raw) {
 				t.Fatalf("error leaked voucher bytes: %v", err)
 			}
@@ -286,5 +295,177 @@ func TestReserveFailsWithoutRelayConnection(t *testing.T) {
 	_, err = Reserve(ctx, h, relay, id.ID)
 	if err == nil || !strings.Contains(err.Error(), "reservation stream") {
 		t.Fatalf("Reserve without connection error = %v", err)
+	}
+}
+
+type fakeReserveStream struct {
+	network.Stream
+	reader      io.Reader
+	writer      io.Writer
+	deadlineSet bool
+}
+
+func (s *fakeReserveStream) Read(p []byte) (int, error)  { return s.reader.Read(p) }
+func (s *fakeReserveStream) Write(p []byte) (int, error) { return s.writer.Write(p) }
+func (s *fakeReserveStream) SetDeadline(time.Time) error {
+	s.deadlineSet = true
+	return nil
+}
+func (s *fakeReserveStream) Close() error { return nil }
+func (s *fakeReserveStream) Reset() error { return nil }
+
+type fakeReserveHost struct {
+	host.Host
+	stream network.Stream
+	err    error
+	calls  int
+}
+
+func (h *fakeReserveHost) NewStream(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+	h.calls++
+	if h.err != nil {
+		return nil, h.err
+	}
+	return h.stream, nil
+}
+
+func encodeHopResponse(t *testing.T, msg *pbv2.HopMessage) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := util.NewDelimitedWriter(&buf).WriteMsg(msg); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestReserveHandshakeSuccessAndErrors(t *testing.T) {
+	f := newVoucherFixture(t)
+	f.now = time.Now()
+	rsvp, limit := f.validReservation(t)
+	_ = limit
+	status := pbv2.Status_OK
+	duration := uint32(300)
+	data := uint64(1 << 20)
+	validMsg := &pbv2.HopMessage{
+		Type:        pbv2.HopMessage_STATUS.Enum(),
+		Status:      &status,
+		Reservation: rsvp,
+		Limit:       &pbv2.Limit{Duration: &duration, Data: &data},
+	}
+
+	t.Run("success with deadline", func(t *testing.T) {
+		stream := &fakeReserveStream{reader: bytes.NewReader(encodeHopResponse(t, validMsg)), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		info, err := Reserve(ctx, h, f.relayAddr, f.localID)
+		if err != nil {
+			t.Fatalf("Reserve: %v", err)
+		}
+		if !stream.deadlineSet || info.LimitData != 1<<20 || info.LimitDuration != 300*time.Second {
+			t.Fatalf("reserve info=%+v deadline=%v", info, stream.deadlineSet)
+		}
+	})
+	t.Run("success without deadline", func(t *testing.T) {
+		stream := &fakeReserveStream{reader: bytes.NewReader(encodeHopResponse(t, validMsg)), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		if _, err := Reserve(context.Background(), h, f.relayAddr, f.localID); err != nil {
+			t.Fatalf("Reserve no deadline: %v", err)
+		}
+		if stream.deadlineSet {
+			t.Fatal("deadline set without context deadline")
+		}
+	})
+	t.Run("open stream error", func(t *testing.T) {
+		h := &fakeReserveHost{err: errors.New("no stream")}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "open reservation stream") {
+			t.Fatalf("open stream err = %v", err)
+		}
+	})
+	t.Run("write error", func(t *testing.T) {
+		stream := &fakeReserveStream{reader: bytes.NewReader(nil), writer: failingWriter{}}
+		h := &fakeReserveHost{stream: stream}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "send reservation request") {
+			t.Fatalf("write err = %v", err)
+		}
+	})
+	t.Run("read error", func(t *testing.T) {
+		stream := &fakeReserveStream{reader: bytes.NewReader(nil), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "read reservation response") {
+			t.Fatalf("read err = %v", err)
+		}
+	})
+	t.Run("wrong response type", func(t *testing.T) {
+		bad := &pbv2.HopMessage{Type: pbv2.HopMessage_CONNECT.Enum(), Status: pbv2.Status_OK.Enum()}
+		stream := &fakeReserveStream{reader: bytes.NewReader(encodeHopResponse(t, bad)), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "not a status") {
+			t.Fatalf("wrong type err = %v", err)
+		}
+	})
+	t.Run("non-ok status", func(t *testing.T) {
+		badStatus := pbv2.Status_CONNECTION_FAILED
+		bad := &pbv2.HopMessage{Type: pbv2.HopMessage_STATUS.Enum(), Status: &badStatus}
+		stream := &fakeReserveStream{reader: bytes.NewReader(encodeHopResponse(t, bad)), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "relay rejected reservation") {
+			t.Fatalf("status err = %v", err)
+		}
+	})
+	t.Run("missing reservation in ok response", func(t *testing.T) {
+		okStatus := pbv2.Status_OK
+		bad := &pbv2.HopMessage{Type: pbv2.HopMessage_STATUS.Enum(), Status: &okStatus}
+		stream := &fakeReserveStream{reader: bytes.NewReader(encodeHopResponse(t, bad)), writer: &bytes.Buffer{}}
+		h := &fakeReserveHost{stream: stream}
+		_, err := Reserve(context.Background(), h, f.relayAddr, f.localID)
+		if err == nil || !strings.Contains(err.Error(), "reservation missing") {
+			t.Fatalf("missing reservation err = %v", err)
+		}
+	})
+}
+
+func TestValidateReservationExpiryAndLimitBoundaries(t *testing.T) {
+	exp := uint64(1)
+	rsvp := &pbv2.Reservation{Expire: &exp}
+	got, err := validateReservationExpiry(rsvp, time.Unix(-1, 0))
+	if err != nil || !got.Equal(time.Unix(1, 0)) {
+		t.Fatalf("expiry 1 from -1 = %v, %v", got, err)
+	}
+	zero := uint64(0)
+	rsvp.Expire = &zero
+	if _, err := validateReservationExpiry(rsvp, time.Unix(-1, 0)); err == nil {
+		t.Fatal("expiry zero accepted even before epoch")
+	}
+	one := uint64(1)
+	rsvp.Expire = &one
+	if _, err := validateReservationExpiry(rsvp, time.Unix(1, 0)); err == nil {
+		t.Fatal("expiry equal now accepted")
+	}
+	if _, err := validateReservationExpiry(rsvp, time.Unix(2, 0)); err == nil {
+		t.Fatal("expiry past accepted")
+	}
+	duration := uint32(300)
+	data := uint64(1 << 20)
+	limit := &pbv2.Limit{Duration: &duration, Data: &data}
+	gotDur, gotData, err := validateReservationLimits(limit)
+	if err != nil || gotDur != 300*time.Second || gotData != 1<<20 {
+		t.Fatalf("limits valid = %v/%d/%v", gotDur, gotData, err)
+	}
+	if dur, d, err := validateReservationLimits(nil); err == nil || dur != 0 || d != 0 {
+		t.Fatalf("nil limit = %v/%d/%v", dur, d, err)
+	}
+	zero32 := uint32(0)
+	if dur, d, err := validateReservationLimits(&pbv2.Limit{Duration: &zero32, Data: &data}); err == nil || dur != 0 || d != 0 {
+		t.Fatalf("zero duration = %v/%d/%v", dur, d, err)
+	}
+	zero64 := uint64(0)
+	if dur, d, err := validateReservationLimits(&pbv2.Limit{Duration: &duration, Data: &zero64}); err == nil || dur != 0 || d != 0 {
+		t.Fatalf("zero data = %v/%d/%v", dur, d, err)
 	}
 }

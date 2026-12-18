@@ -128,7 +128,7 @@ func splitRelayPeer(addr ma.Multiaddr) (ma.Multiaddr, peer.ID, error) {
 		return nil, "", errors.New("relay must end with one relay peer ID")
 	}
 	id, err := peer.Decode(last.Value())
-	if err != nil || id == "" {
+	if err != nil {
 		return nil, "", errors.New("relay peer ID is invalid")
 	}
 	return base, id, nil

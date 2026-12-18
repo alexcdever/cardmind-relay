@@ -1,9 +1,18 @@
 package probe
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
 func TestValidateExchangeConn(t *testing.T) {
@@ -58,4 +67,121 @@ func TestValidateExchangeConn(t *testing.T) {
 		})
 	}
 	_ = peer.ID("")
+}
+
+type fakeSessionStream struct {
+	network.Stream
+	conn        net.Conn
+	reader      io.Reader
+	writer      io.Writer
+	netConn     network.Conn
+	reset       bool
+	closed      bool
+	deadlineSet bool
+	failIO      bool
+}
+
+func (s *fakeSessionStream) Conn() network.Conn { return s.netConn }
+
+func (s *fakeSessionStream) Read(p []byte) (int, error) {
+	if s.failIO {
+		return 0, errors.New("read failed")
+	}
+	if s.reader != nil {
+		return s.reader.Read(p)
+	}
+	return s.conn.Read(p)
+}
+
+func (s *fakeSessionStream) Write(p []byte) (int, error) {
+	if s.failIO {
+		return 0, errors.New("write failed")
+	}
+	if s.writer != nil {
+		return s.writer.Write(p)
+	}
+	return s.conn.Write(p)
+}
+
+func (s *fakeSessionStream) SetDeadline(t time.Time) error {
+	s.deadlineSet = true
+	if s.conn != nil {
+		return s.conn.SetDeadline(t)
+	}
+	return nil
+}
+
+func (s *fakeSessionStream) Close() error {
+	s.closed = true
+	if s.conn != nil {
+		return s.conn.Close()
+	}
+	return nil
+}
+
+func (s *fakeSessionStream) Reset() error {
+	s.reset = true
+	if s.conn != nil {
+		return s.conn.Close()
+	}
+	return nil
+}
+
+type fakeSessionHost struct {
+	host.Host
+	stream network.Stream
+	err    error
+}
+
+func (h *fakeSessionHost) NewStream(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+	if h.err != nil {
+		return nil, h.err
+	}
+	return h.stream, nil
+}
+
+func TestDialExchangeStreamSuccessAndErrors(t *testing.T) {
+	expected := mustPeer(t, testPeerID(t))
+
+	t.Run("open stream error", func(t *testing.T) {
+		h := &fakeSessionHost{err: errors.New("no stream")}
+		_, err := dialExchangeStream(context.Background(), h, expected, 128)
+		if err == nil || !strings.Contains(err.Error(), "open exchange stream") {
+			t.Fatalf("open stream err = %v", err)
+		}
+	})
+	t.Run("exchange error resets stream", func(t *testing.T) {
+		stream := &fakeSessionStream{failIO: true}
+		h := &fakeSessionHost{stream: stream}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, err := dialExchangeStream(ctx, h, expected, 128); err == nil {
+			t.Fatal("dialExchangeStream accepted failed stream")
+		}
+		if !stream.reset || !stream.deadlineSet || stream.closed {
+			t.Fatalf("stream reset=%v deadline=%v closed=%v", stream.reset, stream.deadlineSet, stream.closed)
+		}
+	})
+	t.Run("exchange success closes stream", func(t *testing.T) {
+		local, remote := net.Pipe()
+		defer remote.Close()
+		listenStream := &fakeSessionStream{conn: remote, deadlineSet: false}
+		dialStream := &fakeSessionStream{conn: local}
+		dialHost := &fakeSessionHost{stream: dialStream}
+		go func() {
+			_, _ = runListenerExchange(listenStream)
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stats, err := dialExchangeStream(ctx, dialHost, expected, 128)
+		if err != nil {
+			t.Fatalf("dialExchangeStream success: %v", err)
+		}
+		if stats.SentBytes != 128 || stats.ReceivedBytes != 128+payloadLengthDelta {
+			t.Fatalf("stats = %+v", stats)
+		}
+		if dialStream.reset || !dialStream.closed || !dialStream.deadlineSet {
+			t.Fatalf("stream reset=%v closed=%v deadline=%v", dialStream.reset, dialStream.closed, dialStream.deadlineSet)
+		}
+	})
 }

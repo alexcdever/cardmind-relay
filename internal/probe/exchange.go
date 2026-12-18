@@ -99,10 +99,7 @@ func writeFrame(w io.Writer, typ byte, payload []byte) error {
 	if err := writeAll(w, head[:]); err != nil {
 		return err
 	}
-	if len(payload) > 0 {
-		return writeAll(w, payload)
-	}
-	return nil
+	return writeAll(w, payload)
 }
 
 func readFrame(r io.Reader) (byte, []byte, error) {
@@ -115,10 +112,8 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 		return 0, nil, errors.New("frame too large")
 	}
 	payload := make([]byte, n)
-	if n > 0 {
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return 0, nil, errors.New("read frame payload failed")
-		}
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return 0, nil, errors.New("read frame payload failed")
 	}
 	return head[0], payload, nil
 }

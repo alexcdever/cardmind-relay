@@ -66,7 +66,10 @@ func reserveHandshake(ctx context.Context, stream network.Stream) (*pbv2.HopMess
 	if err := reader.ReadMsg(&resp); err != nil {
 		return nil, errors.New("read reservation response failed")
 	}
-	if resp.GetType() != pbv2.HopMessage_STATUS || resp.GetStatus() != pbv2.Status_OK {
+	if resp.GetType() != pbv2.HopMessage_STATUS {
+		return nil, errors.New("relay reservation response is not a status message")
+	}
+	if resp.GetStatus() != pbv2.Status_OK {
 		return nil, fmt.Errorf("relay rejected reservation with status %s", resp.GetStatus())
 	}
 	return &resp, nil
@@ -189,7 +192,13 @@ func validAnnouncementLayout(protos []ma.Protocol, relay RelayAddr) bool {
 
 func validateAnnouncementHost(addr ma.Multiaddr, hostProto int, relay RelayAddr) error {
 	host, err := addr.ValueForProtocol(hostProto)
-	if err != nil || validatePublicDomain(host) != nil || !strings.EqualFold(host, relay.Domain) {
+	if err != nil {
+		return errors.New("reservation announcement domain invalid")
+	}
+	if validatePublicDomain(host) != nil {
+		return errors.New("reservation announcement domain invalid")
+	}
+	if !strings.EqualFold(host, relay.Domain) {
 		return errors.New("reservation announcement domain invalid")
 	}
 	return nil
