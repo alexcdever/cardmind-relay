@@ -18,6 +18,7 @@ import (
 	libp2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
@@ -265,6 +266,59 @@ func TestServiceDisablesPingProtocol(t *testing.T) {
 	if err == nil {
 		_ = stream.Reset()
 		t.Fatal("relay answered ping protocol, want it disabled")
+	}
+}
+
+func newListeningWSClient(t *testing.T) host.Host {
+	t.Helper()
+	priv, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenAddr, err := ma.NewMultiaddr("/ip4/127.0.0.1/tcp/0/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := libp2p.New(
+		libp2p.Identity(priv),
+		libp2p.ListenAddrs(listenAddr),
+		libp2p.Transport(ws.New),
+		libp2p.Security(noise.ID, noise.New),
+		libp2p.DisableRelay(),
+		libp2p.Ping(false),
+		libp2p.DisableMetrics(),
+	)
+	if err != nil {
+		t.Fatalf("listening client host: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	return h
+}
+
+func TestServiceHostBlocksOutboundDials(t *testing.T) {
+	wsPort, mgmtPort := freePort(t), freePort(t)
+	cfg, id := testConfig(t, wsPort, mgmtPort)
+	svc := New(cfg, id)
+	if err := svc.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer svc.Close()
+	target := newListeningWSClient(t)
+	addrs := target.Network().ListenAddresses()
+	if len(addrs) == 0 {
+		t.Fatal("target has no listen addresses")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := svc.host.Connect(ctx, peer.AddrInfo{ID: target.ID(), Addrs: addrs})
+	if err == nil {
+		t.Fatalf("relay host dialed outbound to %s, want gater refusal", target.ID())
+	}
+	if conns := target.Network().Conns(); len(conns) != 0 {
+		t.Fatalf("target received %d inbound connection(s) from relay, want none", len(conns))
+	}
+	if svc.host.Network().Connectedness(target.ID()) == network.Connected {
+		t.Fatal("relay host reported outbound connection despite gater")
 	}
 }
 
