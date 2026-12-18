@@ -31,10 +31,7 @@ func WatchRelayDisconnect(ctx context.Context, h host.Host, relay peer.ID) (<-ch
 					continue
 				}
 				if evt.Peer == relay && evt.Connectedness == network.NotConnected {
-					select {
-					case lost <- struct{}{}:
-					default:
-					}
+					lost <- struct{}{}
 					return
 				}
 			case <-ctx.Done():
