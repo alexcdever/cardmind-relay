@@ -251,14 +251,14 @@ sudo install -m 0755 "$RELEASE/bin/darwin-arm64/relay-probe" /usr/local/bin/rela
 机器 A（先监听端）：
 
 ```bash
-sudo install -d -m 0700 /var/lib/cardmind-relay-probe
+sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe
 relay-probe keygen -key /var/lib/cardmind-relay-probe/a.key
 ```
 
 机器 B（后拨号端）：
 
 ```bash
-sudo install -d -m 0700 /var/lib/cardmind-relay-probe
+sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe
 relay-probe keygen -key /var/lib/cardmind-relay-probe/b.key
 ```
 
