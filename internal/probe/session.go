@@ -57,20 +57,23 @@ func validateExchangeConn(info connInfo, inbound bool) (string, string, error) {
 	if !strings.Contains(info.remoteAddr, "/p2p-circuit") {
 		return "", "", errors.New("connection path is not relayed")
 	}
-	if inbound && info.security != noise.ID {
-		return "", "", fmt.Errorf("inbound security %q is not noise", info.security)
+	secure := string(noise.ID)
+	if inbound {
+		if info.transport != "p2p-circuit" && info.transport != "tcp" {
+			return "", "", fmt.Errorf("unexpected transport %q", info.transport)
+		}
+		if info.security != secure {
+			return "", "", fmt.Errorf("inbound security %q is not noise", info.security)
+		}
+		return "p2p-circuit", secure, nil
 	}
-	if info.transport != "" && info.transport != "p2p-circuit" && !(inbound && info.transport == "tcp") {
+	if info.transport != "p2p-circuit" {
 		return "", "", fmt.Errorf("unexpected transport %q", info.transport)
 	}
-	security := info.security
-	if security == "" {
-		security = noise.ID
+	if info.security != "" && info.security != secure {
+		return "", "", fmt.Errorf("unexpected security %q", info.security)
 	}
-	if security != noise.ID {
-		return "", "", fmt.Errorf("unexpected security %q", security)
-	}
-	return "p2p-circuit", security, nil
+	return "p2p-circuit", secure, nil
 }
 
 // ListenSession validates the inbound limited circuit connection and runs the
