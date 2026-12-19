@@ -1,20 +1,24 @@
-# Go 中继运维部署交接（p04-release）
+# Go 中继运维部署交接
 
-本文随受限离线发布包分发，供 OpenClaw/运维在目标主机上手工执行。**这不是实际部署**：本仓库只交付可重复的打包脚本、部署模板、静态/本机实测与本文档；所有示例只使用占位域名 `relay.example.com`，真实生产域名只在打包主机上通过 `--domain` 传入，不写入仓库或脚本。
+本文随受限离线发布包分发，供 OpenClaw/运维在目标主机上执行。Go 服务已于
+**2026-12-18** 部署，release **`1a2d7ae`**，健康检查返回的公网 PeerID 为
+**`30I1XzvV…CBxt5`**，状态 **active**。本文所有示例只使用占位域名
+`relay.example.com`，真实生产域名只在打包主机上通过 `--domain` 传入，不写入
+发布包。
 
-## 0. 当前已验证与未验证边界
+## 0. 当前状态与本文范围
 
-- **已在本仓库本机验证（仅回环、临时目录、占位域名与合成数据）**：
-  - `scripts/package-release.sh` 真实执行（默认与 `--domain` 占位域名）：唯一 `/tmp` 0700 目录、不覆盖已有目录、失败清理半成品且 stdout 不打印伪成功路径、参数校验、交付文件清单与权限、`SHA256SUMS` 逐项校验、二进制格式与架构（用 Go `debug/elf` 与 `debug/macho` 静态检查，不依赖 `file` 命令）、完整提交号匹配、无源码/密钥/用户路径/真实域名。
-  - 发布包模板配置未填时失败关闭；按本文替换临时私钥、合法 PeerID 与随机回环端口后，本机同源原生构建服务 `/healthz` 200 且 `peer_id` 稳定、`/metrics` 200、管理配置强制回环、`SIGTERM` 退出并按预期回收端口、重启保持同一 PeerID；模板固定端口/路径与 systemd/nginx/文档一致。
-  - systemd 单元与 nginx 增量模板只做静态断言；已有 `integration/probe/wss_proxy_test.go` 的 `TestWSSProxyListenReservationReadyAndTimeout` 是本机独立 TLS 精确 `/` Upgrade 反代等效测试（见 `docs/go-relay-probe.md` 第 5 节），不是真实 nginx。
-- **未验证/未做（必须由运维在目标环境执行并记录）**：
-  - 未在真实 nginx 或生产主机上加载 nginx 片段，本仓库未运行 `nginx -t`，也未执行真实 `reload`。
-  - systemd 单元未安装、未启动；本机没有安装或启动该单元。
-  - 未运行 Linux 二进制：linux/amd64 只做交叉构建和静态 ELF 检查，本机服务实测使用同源 macOS 原生构建。
-  - 真实双异网/跨 NAT、公网 DNS、真实 TLS 443 与系统 CA 证书未验证；本仓库未在两台真实不同网络主机上执行探针。
-  - 未部署；外部核验（CardMind P0-4 外部跨网项）仍为未开始。状态只能保持未部署/未验证，不能声称已经上线或写成非未部署状态。
-- 旧 Rust iroh 中继、旧 systemd 单元、旧配置与旧端口 3340/9091 保持原样不动；新 Go 服务使用独立单元名 `cardmind-relay-go.service`、回环 WebSocket 3341 与管理 9092。
+- 生产服务运行在宿主机 nginx 之后：nginx 终止 TLS 443，只把精确 `/` 的
+  WebSocket Upgrade 转发到 `127.0.0.1:3341`；管理口只监听
+  `127.0.0.1:9092`。
+- 发布包与本文的自动化验证覆盖：打包脚本真实执行、严格 JSON 模板失败关闭、
+  本机回环服务与探针实测、systemd/nginx 模板静态断言。
+- 真实 nginx 的 `nginx -t`/reload、systemd 安装启动、Linux amd64 二进制运行
+  与两台真实不同网络主机的双异网交换由运维按本文执行并记录；本仓库的自动化
+  只做本机等效验证，不替代目标环境记录。
+- Go 服务使用独立单元名 `cardmind-relay-go.service`、回环 WebSocket 3341 与
+  管理 9092；配置与身份目录为 `/etc/cardmind-relay-go` 与
+  `/var/lib/cardmind-relay-go`。
 
 ## 1. 从源码生成发布包并校验（仓库根）
 
@@ -29,7 +33,7 @@ bash scripts/package-release.sh --domain relay.example.com
 ```
 
 - 脚本为 Bash strict 模式；`--domain <fqdn>` 可选，默认 `relay.example.com`，只接受小写公网 DNS 语法，拒绝 IP 字面量、数字 TLD/数字主机、保留用途域（`localhost`/`local`/`test`/`invalid`/`arpa`/`internal`/`onion`/`alt`）、大写、空/非法标签、选项注入与路径穿越；不做外部 DNS 解析。
-- 脚本先执行 `go mod verify`，再用 `-mod=readonly` 与 `CGO_ENABLED=0 -trimpath` 交叉构建 linux/amd64 `cardmind-relay`、linux/amd64 `relay-probe`、darwin/arm64 `relay-probe`；构建使用当前 Git 提交，继承环境中的离线模块/构建缓存与 `GOTOOLCHAIN=local`，不修改 `go.mod`/`go.sum`（两者 SHA-256 记入 `BUILD_INFO` 并在构建前后比对）；`Cargo.lock` 与旧 Rust 实现不变。
+- 脚本先执行 `go mod verify`，再用 `-mod=readonly` 与 `CGO_ENABLED=0 -trimpath` 交叉构建 linux/amd64 `cardmind-relay`、linux/amd64 `relay-probe`、darwin/arm64 `relay-probe`；构建使用当前 Git 提交，继承环境中的离线模块/构建缓存与 `GOTOOLCHAIN=local`，不修改 `go.mod`/`go.sum`（两者 SHA-256 记入 `BUILD_INFO` 并在构建前后比对）。
 - 成功时用 `mktemp -d` 在 `/tmp` 创建唯一 0700 目录（不覆盖已有目录）；**stdout 只输出一行发布目录绝对路径**，进度写 stderr；任何失败都非零退出、清理半成品、stdout 不打印路径。
 - 发布包只显式选择以下载荷（目录 0700、文本 0600、二进制 0700），不含源码树、私钥、真实配置、票据、用户路径、调试产物或旧服务：
 
@@ -84,7 +88,6 @@ sudo ln -sfn "releases/$REV" /usr/local/lib/cardmind-relay-go/current
 ```
 
 - 二进制安装路径为版本化的 `/usr/local/lib/cardmind-relay-go/releases/<REV>/cardmind-relay`，通过 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay` 使用当前版本；systemd `ExecStart` 固定引用该路径。
-- 旧 Rust 服务及其可执行文件/单元/配置不动，新服务使用独立命名 `cardmind-relay-go.service`。
 
 ### 2.2 服务器本地生成持久身份（只输出公开 PeerID）
 
@@ -107,7 +110,7 @@ sudo install -m 0640 -o root -g cardmind-relay \
 sudoedit /etc/cardmind-relay-go/relay.json
 ```
 
-配置为严格 JSON（拒绝重复键、未知字段、尾随数据、旧 TOML 与旧授权字段、非绝对/不规范路径），固定关键字段：
+配置为严格 JSON（拒绝重复键、未知字段、尾随数据、旧版遗留字段、非绝对/不规范路径），固定关键字段：
 
 ```json
 {
@@ -175,7 +178,7 @@ ReadOnlyPaths=/etc/cardmind-relay-go /var/lib/cardmind-relay-go
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```
 
-- 资源预算：目标主机 1 核、总内存 957 MiB、约 320 MiB 可用余量；Go 服务实测 RSS 约 24 MiB。单元用 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=96M` 把服务和 libp2p 默认 `max_memory_bytes=32MiB` 约束在余量内（96 MiB 硬上限仍给系统与其他旧服务留出超过 200 MiB 余量）；若实测内存变化，可调整但不得超过余量并重新静态核对。
+- 资源预算：目标主机 1 核、总内存 957 MiB、约 320 MiB 可用余量；Go 服务实测 RSS 约 24 MiB。单元用 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=96M` 把服务和 libp2p 默认 `max_memory_bytes=32MiB` 约束在余量内（96 MiB 硬上限仍给系统与其他服务留出超过 200 MiB 余量）；若实测内存变化，可调整但不得超过余量并重新静态核对。
 - `CapabilityBoundingSet=` 为空且无 `CAP_NET_BIND_SERVICE`（新服务只绑定高位回环端口 3341/9092，不需要特权端口）；`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`、`LimitCORE=0` 与只读路径隔离；管理端口 9092 仅绑定 `127.0.0.1`，严禁通过公网/nginx 暴露管理端点。
 - `KillSignal=SIGTERM` 与 `TimeoutStopSec=10`：服务收到 SIGTERM 在 10 秒内退出并回收端口；`Restart=on-failure` 与 `RestartSec=5` 处理异常退出；启动配置/身份错误会立即非零退出并失败关闭。
 
@@ -194,7 +197,7 @@ sudo ss -ltnp | grep -E ':(3341|9092)\b' || sudo ss -ltn
 
 ## 3. nginx 增量（现有域名 TLS 443 server）
 
-只对现有域名的 TLS 443 `server { }` 块做最小合并；不改证书、续期、其他 `server` 或其他 `location`，旧 `/relay`、非 WS 根请求与旧 3340/9091 均保持。
+只对现有域名的 TLS 443 `server { }` 块做最小合并；不改证书、续期、其他 `server` 或其他 `location`，非 WS 根请求与其他路径保持原有处理。
 
 ### 3.1 先备份
 
@@ -221,7 +224,7 @@ sudo install -m 0644 "$RELEASE/deploy/nginx/cardmind-relay-go-server.conf" \
 include /etc/nginx/snippets/cardmind-relay-go-server.conf;
 ```
 
-- 合并注意：片段用 `error_page 418 = @cardmind_relay_go_ws;` 作为内部标记加命名 location。如果原 `server` 已有 `error_page 418` 或需要保留其他 `error_page` 行，必须保留原有 error_page 的语义（合并而不是覆盖；如冲突可在片段中一致地换用未使用的状态码，同时保留原 `error_page`），并把 include 放在原有 `error_page` 相邻位置。不要改写证书、续期、其他 location、旧 `/relay` 或旧服务配置。
+- 合并注意：片段用 `error_page 418 = @cardmind_relay_go_ws;` 作为内部标记加命名 location。如果原 `server` 已有 `error_page 418` 或需要保留其他 `error_page` 行，必须保留原有 error_page 的语义（合并而不是覆盖；如冲突可在片段中一致地换用未使用的状态码，同时保留原 `error_page`），并把 include 放在原有 `error_page` 相邻位置。不要改写证书、续期、其他 location 或非 WS 根请求的现有处理。
 - 行为约束：map 只匹配 HTTP/1.1、方法 GET、原始与规范化路径均为 exact `/`（无查询串）、Host 非空、`Upgrade: websocket` 且 `Connection` 中含 upgrade token 的请求；server 片段只代理 exact `/` 到 `127.0.0.1:3341`，`proxy_pass http://127.0.0.1:3341;` 不带 URI 后缀以保留原始 `/`，使用 `proxy_http_version 1.1;`，并设置 `Host`、`Upgrade` 与 `Connection: upgrade` 头、网关连接/读写超时、`proxy_buffering off; proxy_cache off;` 与 `access_log off;` 不记录敏感数据/查询；非 WS 根请求、`/relay` 等其他路径保持原有处理。新增配置不访问 127.0.0.1:9092 或管理端点，不代理 `/metrics`、`/healthz`。
 
 ### 3.3 语法检查与加载
@@ -232,7 +235,7 @@ sudo systemctl reload nginx
 ```
 
 - 必须先 `nginx -t` 通过再 `reload`；若 `nginx -t` 失败不要 reload，立即按第 7 节恢复备份。reload 后检查 nginx 错误日志与原有站点/`/relay` 响应未变。
-- **验证边界**：本仓库未在真实 nginx 或生产主机上运行 `nginx -t`，也没有真实 nginx 实例测试；`integration/probe/wss_proxy_test.go` 的 `TestWSSProxyListenReservationReadyAndTimeout` 只是本机独立 TLS 终止 + 精确 `/` Upgrade 的等效反代测试（见 `docs/go-relay-probe.md` 第 5 节），不能替代真实 nginx 验证。真实 nginx 的 `nginx -t`、reload 与失败回滚由 OpenClaw/运维在备份后执行。
+- **验证边界**：本仓库的自动化只做本机等效验证；生产 nginx 的 `nginx -t`、reload 与失败回滚由 OpenClaw/运维在备份后按本节执行并记录。`integration/probe/wss_proxy_test.go` 的 `TestWSSProxyListenReservationReadyAndTimeout` 是本机独立 TLS 终止 + 精确 `/` Upgrade 的等效反代测试（见 `docs/go-relay-probe.md` 第 5 节），不能替代生产 nginx 记录。
 
 ## 4. 分机探针验收（两台真实不同网络主机）
 
@@ -244,7 +247,7 @@ sudo install -m 0755 "$RELEASE/bin/linux-amd64/relay-probe" /usr/local/bin/relay
 sudo install -m 0755 "$RELEASE/bin/darwin-arm64/relay-probe" /usr/local/bin/relay-probe
 ```
 
-验收必须在两台**真实不同网络**的主机 A、B 上执行；不要把同局域网、同一台机器回环或本机模拟当作真实双异网。本仓库只在回环做过等效实测，真实双异网未验证。生产使用公网 DNS、真实系统 CA 与 TLS 443；`-ca` 仅本机测试用，生产不要传；探针不提供跳过 TLS 校验的开关，并会清空代理环境变量。
+验收必须在两台**真实不同网络**的主机 A、B 上执行；不要把同局域网、同一台机器回环或本机模拟当作真实双异网。本仓库的自动化只在回环做等效实测；生产双异网由两台主机按本节执行并记录。生产使用公网 DNS、真实系统 CA 与 TLS 443；`-ca` 仅本机测试用，生产不要传；探针不提供跳过 TLS 校验的开关，并会清空代理环境变量。
 
 ### 4.1 两端各自生成本地私钥，只交换公开 PeerID
 
@@ -323,11 +326,9 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 - 调整前按目标主机内存余量评估总预留、并发电路与 `max_memory_bytes` 等上限；不要误以为反代会把真实客户端 IP 传给服务。模板默认不写 `limits`，使用服务默认低内存值。
 
-## 6. 旧协议差异、授权与后续 License 门控边界
+## 6. 许可与后续 License 门控边界
 
-- 旧 Rust iroh 中继不能承载 libp2p Circuit Relay v2：协议与客户端不兼容，旧版 `/relay`、认证与 session 行为只属于旧版与回滚路径；旧服务、旧单元、旧配置与 3340/9091 端口保持原样，不要用新 Go 服务假装兼容 iroh。
 - 新 Go 服务只允许 `allowed_peers` 中显式列出的测试 PeerID 进行预留和双向拨号；不存在匿名模式，不静默降级为匿名放行，不提供未授权任意公网转发；服务只监听回环，由现有 nginx 终止 TLS 后转发精确 `/` WebSocket。
-- 旧授权 `enforced` 配置（旧 TOML、`[auth]`、`auth_service_url`、`session_signing_key`、`auth_service_api_key` 等）会被新 Go 严格 JSON 配置拒绝并失败关闭；旧 auth/session 端点仅旧版回滚可用，新 Go 不迁移也不复用旧身份。
 - 后续 License 门控：**尚未实现**。当前没有 license 验证或 licensing-service 对接，只有静态 `allowed_peers` 白名单；未来如加入 License 门控（license）必须是显式新功能并保持失败关闭，仍不得匿名放行或允许未授权任意公网转发。不要在现有严格 JSON 配置里写入不存在的 license 字段（未知字段会被拒绝），也不要对外宣称已有 License 授权。
 
 ## 7. 回滚与白名单撤销
@@ -348,15 +349,15 @@ sudo rm -f /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload
 ```
 
-- `BACKUP` 来自第 3.1 节备份目录；恢复 `/etc/nginx/` 会还原原有 `server` 配置、证书、续期与其他 location；`nginx -t` 失败则不要 reload，先排查/保留旧配置。
-- 回滚过程不触碰旧 Rust iroh 服务及其 3340/9091 端口、旧单元与旧配置（它们原本未动，保持运行/可回滚）；新服务目录、配置和身份文件是否清理按运维保留策略处理，私钥文件不要复制或外传。
+- `BACKUP` 来自第 3.1 节备份目录；恢复 `/etc/nginx/` 会还原原有 `server` 配置、证书、续期与其他 location；`nginx -t` 失败则不要 reload，先排查并保留现有配置。
+- 回滚只移除 `cardmind-relay-go` 的单元、nginx 片段与二进制入口；新服务目录、配置和身份文件是否清理按运维保留策略处理，私钥文件不要复制或外传。
 - 若 `nginx -t` 在首次接入时失败，不要 reload，直接执行上述恢复备份步骤并确认 `nginx -t` 通过后 reload。
 
 ### 7.2 白名单撤销（无需卸载服务）
 
 - 从 `/etc/cardmind-relay-go/relay.json` 的 `allowed_peers` 中移除被撤销的公开 PeerID（保持严格 JSON，不要留重复项，也不要留空数组导致配置失败关闭），执行 `sudo systemctl restart cardmind-relay-go.service` 使白名单生效（不支持热加载）；读取重启后的 `http://127.0.0.1:9092/healthz` 确认公开 PeerID `<R>` 未变，并复测被撤销 Peer 的探针非零退出且转发指标不增加。
 
-## 8. 未验证项与运维验收记录
+## 8. 运维验收记录
 
-- 本仓库未验证、未执行的项目必须如实保持未验证：真实 nginx（未运行 `nginx -t`、未 reload 生产配置）、真实 systemd 安装与启动（单元未安装、未启动）、Linux amd64 二进制实际运行（未运行 Linux 二进制，只做交叉构建与静态 ELF 检查）、两台真实不同网络主机的双异网交换、公网 DNS 解析、TLS 443 与系统 CA、长期运行与断线恢复、生产部署与外部核验（CardMind P0-4 外部跨网项仍为未开始）。
-- 运维在目标主机与两台真实不同网络主机完成验收后，建议在内部记录：日期、发布包 `REVISION` 与 `SHA256SUMS` 校验结果、服务器 `/healthz` 公开 PeerID `<R>`、`/metrics` 前后差值、nginx 备份路径与 `nginx -t` 结果、两机公开 PeerID `<A>`/`<B>`、两端退出码与 result JSON 关键字段（`path=/p2p-circuit`、`limited=true`、`connstate_transport`/`connstate_security`、`verified=true`、字节数）、回滚与白名单撤销是否演练。本仓库不预填这些真实环境记录，也不声称它们已经通过。
+- 生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，`/healthz` 返回的公开 PeerID 为 **`30I1XzvV…CBxt5`**，状态 **active**；nginx 在宿主机终止 TLS 并只代理精确 `/`，管理口保持回环。
+- 运维在目标主机与两台真实不同网络主机复核时，在内部记录：日期、发布包 `REVISION` 与 `SHA256SUMS` 校验结果、服务器 `/healthz` 公开 PeerID `<R>`、`/metrics` 前后差值、nginx 备份路径与 `nginx -t` 结果、两机公开 PeerID `<A>`/`<B>`、两端退出码与 result JSON 关键字段（`path=/p2p-circuit`、`limited=true`、`connstate_transport`/`connstate_security`、`verified=true`、字节数）、回滚与白名单撤销是否演练。
