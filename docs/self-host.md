@@ -215,13 +215,20 @@ docker compose logs -f relay
 每台机器安装探针、创建私有身份目录：
 
 ```bash
+# 把发布包放到分机后，按实际解包路径设置。
+RELEASE=/path/to/cardmind-relay-release.XXXXXX
+
 sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe
+# Linux amd64 分机：
 sudo install -m 0755 "$RELEASE/bin/linux-amd64/relay-probe" /usr/local/bin/relay-probe
+# macOS arm64 分机：改用下面这行。
+# sudo install -m 0755 "$RELEASE/bin/darwin-arm64/relay-probe" /usr/local/bin/relay-probe
 ```
 
-源码构建流程把 `$RELEASE/bin/linux-amd64/relay-probe` 换成
-`/tmp/relay-probe-source`，或在两台机器上先安装该产物。然后两台各自生成
-身份，只交换公开 PeerID，并把两者加入服务端 `allowed_peers` 后重启服务：
+探针按分机平台选 `bin/linux-amd64/relay-probe` 或
+`bin/darwin-arm64/relay-probe`。源码构建流程改用 `/tmp/relay-probe-source`，
+或在两台机器上先安装该产物。然后两台各自生成身份，只交换公开 PeerID，并把
+两者加入服务端 `allowed_peers` 后重启服务：
 
 ```bash
 relay-probe keygen -key /var/lib/cardmind-relay-probe/a.key

@@ -241,7 +241,9 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		"/etc/nginx/snippets/cardmind-relay-go-server.conf",
 		"include /etc/nginx/snippets/cardmind-relay-go-server.conf;",
 		`install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe`,
+		`RELEASE=/path/to/cardmind-relay-release.XXXXXX`,
 		`install -m 0755 "$RELEASE/bin/linux-amd64/relay-probe" /usr/local/bin/relay-probe`,
+		"bin/darwin-arm64/relay-probe",
 		"--user 0 --entrypoint chown relay",
 		"-R 10001:10001 /var/lib/cardmind-relay-go",
 		"Docker daemon",
@@ -266,6 +268,14 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 	if stop < 0 || cert < 0 || start < 0 || stop > cert || cert > start {
 		t.Fatalf("docs/self-host.md certbot/nginx order is unsafe: stop=%d cert=%d start=%d", stop, cert, start)
 	}
+	probeSection := selfHost[strings.Index(selfHost, "## 5. 分机验收"):]
+	probeSection = probeSection[:strings.Index(probeSection, "## 6. 运维与升级")]
+	requireDocSubstrings(t, "docs/self-host.md section 5", probeSection, []string{
+		"RELEASE=/path/to/cardmind-relay-release.XXXXXX",
+		"bin/linux-amd64/relay-probe",
+		"bin/darwin-arm64/relay-probe",
+		"/var/lib/cardmind-relay-probe",
+	})
 
 	protocol := readRepoFile(t, "docs/protocol.md")
 	requireDocSubstrings(t, "docs/protocol.md", protocol, []string{
