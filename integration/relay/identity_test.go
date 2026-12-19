@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,6 +60,28 @@ func assertHealthzIdentity(t *testing.T, healthURL, wantPeerID string) {
 	}
 	if health.Status != "ok" || health.PeerID != wantPeerID {
 		t.Fatalf("healthz = %+v, want status ok peer_id %s", health, wantPeerID)
+	}
+}
+
+// TestIdentityFixtureSetsRequestedModeRegardlessOfUmask 锁死夹具契约：身份文件夹具落盘的权限
+// 必须等于调用方要求的权限，与当前 umask 无关。os.WriteFile 的权限会被 umask 屏蔽，
+// 夹具若不显式 chmod，「权限过宽」用例的前提就不成立。
+func TestIdentityFixtureSetsRequestedModeRegardlessOfUmask(t *testing.T) {
+	previous := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(previous) })
+
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod identity dir: %v", err)
+	}
+	path := filepath.Join(dir, "identity.key")
+	writeIdentityFileWithMode(t, path, []byte("fixture"), 0o644)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("fixture wrote %s with mode %04o, want 0644: 夹具没把权限设成要求的值", path, got)
 	}
 }
 
@@ -194,9 +217,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			keys: [][]byte{validKey},
 			setup: func(t *testing.T, dir string) string {
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, validKey, 0o644); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, validKey, 0o644)
 				return p
 			},
 		},
@@ -207,9 +228,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 				targetDir := t.TempDir()
 				_ = os.Chmod(targetDir, 0o700)
 				target := filepath.Join(targetDir, "target.key")
-				if err := os.WriteFile(target, validKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, target, validKey, 0o600)
 				p := filepath.Join(dir, "identity.key")
 				if err := os.Symlink(target, p); err != nil {
 					t.Fatal(err)
@@ -223,9 +242,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			setup: func(t *testing.T, dir string) string {
 				body := []byte("synthetic bad identity")
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, body, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, body, 0o600)
 				return p
 			},
 		},
@@ -234,9 +251,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			keys: [][]byte{secpKey},
 			setup: func(t *testing.T, dir string) string {
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, secpKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, secpKey, 0o600)
 				return p
 			},
 		},
@@ -248,9 +263,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 					t.Fatal(err)
 				}
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, validKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, validKey, 0o600)
 				return p
 			},
 		},

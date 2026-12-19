@@ -82,6 +82,26 @@ func cleanupBuild() {
 	}
 }
 
+// writeIdentityFileWithMode 按调用方要求的权限写身份密钥文件。
+func writeIdentityFileWithMode(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatalf("write identity file %s: %v", path, err)
+	}
+	// os.WriteFile 的权限会被 umask 屏蔽，必须显式 chmod 才能得到调用方要求的权限，
+	// 否则「权限过宽」用例的前提在 umask 0077 下不成立。
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("chmod identity file %s to %04o: %v", path, mode.Perm(), err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("stat identity file %s: %v", path, err)
+	}
+	if got := info.Mode().Perm(); got != mode.Perm() {
+		t.Fatalf("fixture wrote %s with mode %04o, want %04o", path, got, mode.Perm())
+	}
+}
+
 func runCLI(t *testing.T, bin string, args ...string) (string, string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
