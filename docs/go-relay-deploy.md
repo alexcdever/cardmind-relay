@@ -2,7 +2,7 @@
 
 本文随受限离线发布包分发，供 OpenClaw/运维在目标主机上执行。Go 服务已于
 **2026-12-18** 部署，release **`1a2d7ae`**，健康检查返回的公网 PeerID 为
-**`30I1XzvV…CBxt5`**，状态 **active**。本文与仓库示例只使用占位域名
+**`12D3KooW…BXmt9`**，状态 **active**。本文与仓库示例只使用占位域名
 `relay.example.com`；发布包在打包时按 `--domain` 把真实域名渲染进包内
 `config/relay.example.json` 与 `BUILD_INFO`，不会把真实域名写进仓库文档或示例。
 
@@ -359,5 +359,5 @@ sudo systemctl daemon-reload
 
 ## 8. 运维验收记录
 
-- 生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，`/healthz` 返回的公开 PeerID 为 **`30I1XzvV…CBxt5`**，状态 **active**；nginx 在宿主机终止 TLS 并只代理精确 `/`，管理口保持回环。
+- 生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，`/healthz` 返回的公开 PeerID 为 **`12D3KooW…BXmt9`**，状态 **active**；nginx 在宿主机终止 TLS 并只代理精确 `/`，管理口保持回环。
 - 运维在目标主机与两台真实不同网络主机复核时，在内部记录：日期、发布包 `REVISION` 与 `SHA256SUMS` 校验结果、服务器 `/healthz` 公开 PeerID `<R>`、`/metrics` 前后差值、nginx 备份路径与 `nginx -t` 结果、两机公开 PeerID `<A>`/`<B>`、两端退出码与 result JSON 关键字段（`path=/p2p-circuit`、`limited=true`、`connstate_transport`/`connstate_security`、`verified=true`、字节数）、回滚与白名单撤销是否演练。

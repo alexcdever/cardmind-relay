@@ -10,7 +10,7 @@
 - 仓库文档与示例模板只写占位域名 `relay.example.com`；发布包在打包时按
   `--domain` 把真实域名渲染进包内 `config/relay.example.json` 与
   `BUILD_INFO`，不把真实域名写进仓库。
-- 健康检查返回的公网 PeerID 为 **`30I1XzvV…CBxt5`**，服务状态 **active**。
+- 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网 TLS 由宿主机 nginx 终止，只转发精确 `/` 的 WebSocket Upgrade 到
   `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`。
 

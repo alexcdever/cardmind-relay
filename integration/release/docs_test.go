@@ -165,8 +165,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"24",
 		"2026-12-18",
 		"1a2d7ae",
-		"30I1XzvV",
-		"CBxt5",
+		"12D3KooW",
+		"BXmt9",
 		"active",
 	})
 	for _, forbidden := range []string{
@@ -251,8 +251,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 			"scripts/package-release.sh",
 			"2026-12-18",
 			"1a2d7ae",
-			"30I1XzvV",
-			"CBxt5",
+			"12D3KooW",
+			"BXmt9",
 			"active",
 		})
 	}
@@ -264,8 +264,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"relay.alexc.cn",
 		"2026-12-18",
 		"1a2d7ae",
-		"30I1XzvV",
-		"CBxt5",
+		"12D3KooW",
+		"BXmt9",
 		"active",
 	})
 	if string(mustReadFile(t, filepath.Join(releaseDir, "docs", "go-relay.md"))) != readRepoFile(t, "docs/go-relay.md") {

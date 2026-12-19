@@ -2,7 +2,7 @@
 
 本文说明 `cmd/relay-probe` 的用途、两端分机执行顺序、命令、输出字段、退出码、
 失败边界，以及 WSS+relay-only 的验收方法。生产 Go 服务自 **2026-12-18** 起
-运行，release **`1a2d7ae`**，健康检查 PeerID 为 **`30I1XzvV…CBxt5`**，状态
+运行，release **`1a2d7ae`**，健康检查 PeerID 为 **`12D3KooW…BXmt9`**，状态
 **active**。
 
 ## 1. 目标与边界
@@ -207,7 +207,7 @@ CardMind 现有 `p04node` 是 TCP-only、可直连、带 mDNS 的本地验收节
 
 - **本机已验证**：`go test` 真实独立服务进程 + 本机独立 TLS 终止精确 `/` Upgrade 反代 + 真实独立 `relay-probe listen/dial` 进程；真实 WebSocket+Noise `/p2p-circuit` 受限双向交换、JSON 字段、服务指标差分、无落盘/日志泄漏；拒绝路径（中继停止/断开、未预留/错误目标、非白名单第三身份、错误 CA/SNI/证书、分歧回显/截断/确认超时、参数冲突不连接）；Go 全量测试；独立 `/tmp` WSS 驱动。
 - **测试网络边界**：自动化测试仅访问回环地址与临时端口；公网 DNS 形态只做参数语法/配置解析校验，参数用例在身份加载阶段即失败，不进入连接或 DNS resolver；全量 Go 测试在仅允许 localhost 出站的 sandbox 下复核通过。
-- **生产与外部边界**：生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，PeerID **`30I1XzvV…CBxt5`**，状态 **active**；真实双异网、公网 DNS、系统 CA 与长期运行由运维按第 4 节复核并记录。本机等效结果不替代这些记录；本文所有域名仍为 `relay.example.com` 占位。
+- **生产与外部边界**：生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，PeerID **`12D3KooW…BXmt9`**，状态 **active**；真实双异网、公网 DNS、系统 CA 与长期运行由运维按第 4 节复核并记录。本机等效结果不替代这些记录；本文所有域名仍为 `relay.example.com` 占位。
 
 ## 10. 发布包与运维交接
 

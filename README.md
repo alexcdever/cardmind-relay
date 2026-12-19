@@ -8,7 +8,7 @@ CardMind 的受限 libp2p 中继：用 Go 实现的 Circuit Relay v2 服务，�
 ## 生产状态
 
 - Go 服务已于 **2026-12-18** 部署在 **`relay.alexc.cn`**，release **`1a2d7ae`**。
-- 健康检查返回的公网 PeerID 为 **`30I1XzvV…CBxt5`**，服务状态 **active**。
+- 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网入口由宿主机 nginx 终止 TLS 并只转发精确 `/` 的 WebSocket Upgrade 到
   `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`，不经 nginx 暴露。
 

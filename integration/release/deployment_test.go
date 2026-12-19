@@ -191,8 +191,8 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 		"relay.alexc.cn",
 		"2026-12-18",
 		"1a2d7ae",
-		"30I1XzvV",
-		"CBxt5",
+		"12D3KooW",
+		"BXmt9",
 		"active",
 		historyProtocolDoc(),
 		"历史文档",
@@ -346,8 +346,8 @@ func TestGoOpsDocsRecordProductionDeployment(t *testing.T) {
 		requireDocSubstrings(t, rel, doc, []string{
 			"2026-12-18",
 			"1a2d7ae",
-			"30I1XzvV",
-			"CBxt5",
+			"12D3KooW",
+			"BXmt9",
 			"active",
 		})
 		lower := strings.ToLower(doc)
