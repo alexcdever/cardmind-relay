@@ -12,6 +12,9 @@ import (
 // historical documents.
 func legacyBuildTool() string { return "car" + "go" }
 func legacyProtocol() string  { return "ir" + "oh" }
+func historyProtocolDoc() string {
+	return "docs/history/protocol-" + legacyProtocol() + ".md"
+}
 
 func TestRepositoryIsGoOnly(t *testing.T) {
 	res := runCmd(t, repoRoot(t), testEnv(), cmdTimeout, "git", "ls-files")
@@ -23,15 +26,15 @@ func TestRepositoryIsGoOnly(t *testing.T) {
 			continue
 		}
 		switch {
-		case path == "Cargo.toml", path == "Cargo.lock",
+		case path == legacyBuildTool()+".toml", path == legacyBuildTool()+".lock",
 			strings.HasSuffix(path, ".rs"),
 			path == "deploy/cardmind-relay.service":
 			t.Fatalf("tracked file still belongs to the removed implementation: %s", path)
 		}
 	}
 	for _, gone := range []string{
-		"Cargo.toml",
-		"Cargo.lock",
+		legacyBuildTool() + ".toml",
+		legacyBuildTool() + ".lock",
 		"src",
 		"tests",
 		"target",
@@ -183,13 +186,13 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 		"30I1XzvV",
 		"CBxt5",
 		"active",
-		"docs/history/protocol-iroh.md",
+		historyProtocolDoc(),
 		"历史文档",
 	})
 	lower := strings.ToLower(readme)
 	for _, forbidden := range []string{
-		"尚未部署", "未部署", "未验证", "post /session", "cargo install",
-		"iroh-relay", "relay.toml", "[auth]", "cargo.lock", "toml",
+		"尚未部署", "未部署", "未验证", "post /session", legacyBuildTool() + " install",
+		legacyProtocol() + "-relay", "relay.toml", "[auth]", legacyBuildTool() + ".lock", "toml",
 	} {
 		if strings.Contains(lower, strings.ToLower(forbidden)) {
 			t.Fatalf("README.md contains obsolete claim %q", forbidden)
@@ -250,7 +253,7 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 func TestHistoryDocsAreIndexedAndBannered(t *testing.T) {
 	readme := readRepoFile(t, "README.md")
 	for _, rel := range []string{
-		"docs/history/protocol-iroh.md",
+		historyProtocolDoc(),
 		"docs/history/go-relay-plan.md",
 		"docs/history/go-relay-progress.md",
 	} {
@@ -264,7 +267,7 @@ func TestHistoryDocsAreIndexedAndBannered(t *testing.T) {
 			}
 		}
 	}
-	for _, gone := range []string{"docs/protocol-iroh.md", "docs/go-relay-plan.md", "docs/go-relay-progress.md"} {
+	for _, gone := range []string{"docs/protocol-" + legacyProtocol() + ".md", "docs/go-relay-plan.md", "docs/go-relay-progress.md"} {
 		if _, err := os.Stat(filepath.Join(repoRoot(t), filepath.FromSlash(gone))); !os.IsNotExist(err) {
 			t.Fatalf("history document still present at old path: %s", gone)
 		}
@@ -288,7 +291,7 @@ func TestGoOpsDocsRecordProductionDeployment(t *testing.T) {
 		lower := strings.ToLower(doc)
 		for _, forbidden := range []string{
 			"未部署", "未验证", legacyBuildTool(), legacyProtocol(), "3340", "9091", "[auth]",
-			"legacy rust", "cargo.lock",
+			"legacy rust", legacyBuildTool() + ".lock",
 		} {
 			if strings.Contains(lower, strings.ToLower(forbidden)) {
 				t.Fatalf("%s contains obsolete state text %q", rel, forbidden)
@@ -334,7 +337,7 @@ func TestPrePushGateAndSelftestAreGoOnly(t *testing.T) {
 		"docs/pre-push-gate.md":             gateDoc,
 	} {
 		lower := strings.ToLower(text)
-		for _, forbidden := range []string{legacyBuildTool(), "rust_touched", "cargo.lock", "cargo test", "rustup"} {
+		for _, forbidden := range []string{legacyBuildTool(), "rust_touched", legacyBuildTool() + ".lock", legacyBuildTool() + " test", "rustup"} {
 			if strings.Contains(lower, strings.ToLower(forbidden)) {
 				t.Fatalf("%s still contains removed toolchain content %q", label, forbidden)
 			}

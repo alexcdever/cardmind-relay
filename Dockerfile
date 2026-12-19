@@ -21,10 +21,7 @@ RUN CGO_ENABLED=0 GOOS=linux \
 
 FROM debian:bookworm-slim
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 cardmind-relay \
+RUN groupadd --system --gid 10001 cardmind-relay \
     && useradd --system --uid 10001 --gid cardmind-relay \
          --home-dir /var/lib/cardmind-relay-go --no-create-home \
          --shell /usr/sbin/nologin cardmind-relay \

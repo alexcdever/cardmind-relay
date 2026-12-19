@@ -19,6 +19,6 @@ services:
       - relay-identity:/var/lib/cardmind-relay-go
 
 volumes:
-  relay-identity:
-    # Keeps the Ed25519 identity across container recreation. The key file is
-    # created by `cardmind-relay init -key /var/lib/cardmind-relay-go/identity.key`.
+  # Keeps the Ed25519 identity across container recreation. The key file is
+  # created by `cardmind-relay init -key /var/lib/cardmind-relay-go/identity.key`.
+  relay-identity: {}
