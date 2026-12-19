@@ -1,7 +1,9 @@
+# cardmind-relay protocol — client ↔ relay ↔ licensing-service
+
 > **历史文档，仅记录已结束的 Rust/iroh 阶段，不再适用。** 当前 Go 契约见
 > [`docs/protocol.md`](../protocol.md)，项目入口见 [`README.md`](../../README.md)。
 
-# cardmind-relay protocol — client ↔ relay ↔ licensing-service
+以下是历史协议原文：
 
 > Status: implemented contract, verified end-to-end against a live
 > licensing-service instance. The responsibility split is deliberate: **the
@@ -106,7 +108,7 @@ Validity: **30 days** from issuance, fixed by the relay.
 
 ## 4. First connection: license → session token
 
-```
+```text
 client                relay                    licensing-service
   │                     │                          │
   │  POST /session      │                          │
@@ -178,7 +180,7 @@ The client then uses the **session token** for all relay connections.
 
 ## 5. Connecting to the relay
 
-```
+```text
 client: CONNECT wss://relay.example.com/relay
         Authorization: Bearer <session-token>
 ```
@@ -213,7 +215,7 @@ to the user by the client (iroh exposes it as `auth_denied_reason`).
 
 ## 6. Revocation sync
 
-```
+```text
 every auth.revocation_poll_secs (default 60s):
   GET <auth_service_url>/projects/:id/revocations?since=<watermark>
   → { "revoked_subscription_ids": ["…", "…"], "since": 0, "server_time": 1765500000 }
@@ -240,7 +242,7 @@ every auth.revocation_poll_secs (default 60s):
 
 ## 7. What the relay logs
 
-```
+```text
 INFO relay connection admitted  peer=1a2b3c4d… mode=session
 INFO relay connection closed    peer=1a2b3c4d… duration_secs=371
 INFO relay connection denied    peer=1a2b3c4d… reason="session token expired…"

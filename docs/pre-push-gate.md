@@ -51,7 +51,7 @@ sh scripts/install-git-hooks.sh
 工具链检查在执行任何命令之前做完。缺哪个就点名哪个并给出安装提示，然后退出
 非 0：**不静默跳过，也不降级成只跑一部分检查**。
 
-- `go` / `gofmt`：https://go.dev/dl/ 或 `brew install go`
+- `go` / `gofmt`：<https://go.dev/dl/> 或 `brew install go`
 - `timeout`：GNU coreutils，`brew install coreutils`（macOS 的 `/bin/sh` 没有
   内建 `timeout`）
 

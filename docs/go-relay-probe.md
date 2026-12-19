@@ -108,8 +108,8 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 
 ### 4.1 中继服务侧准备（只做一次）
 
-1. 生成或加载中继身份（与服务 `init` 相同格式；0600/0700，不覆盖）。
-2. 写严格 JSON 配置（示例占位域名与回环随机端口）：
+- 生成或加载中继身份（与服务 `init` 相同格式；0600/0700，不覆盖）。
+- 写严格 JSON 配置（示例占位域名与回环随机端口）：
 
 ```json
 {
@@ -121,8 +121,8 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 }
 ```
 
-3. 启动 `/tmp/cardmind-relay serve -config <临时严格配置>`，10 秒内访问 `http://127.0.0.1:<mgmt-port>/healthz` 应返回 200 且 `peer_id` 与配置中继 PeerID 一致；失败则停服排查。记录公开中继 PeerID `<R>`。反代后所有客户端共享代理 IP，默认 `max_reservations_per_ip=8`；正式反代部署需按需调高并在 `limits` 中显式评估。
-4. 记录服务 `/metrics` 基线：拨号前 `cardmind_relay_forwarded_connections_total` 与 `cardmind_relay_forwarded_bytes_total` 应为 0；A 预留后 `cardmind_relay_reservations_total/active` 增加，但转发计数仍为 0。
+- 启动 `/tmp/cardmind-relay serve -config <临时严格配置>`，10 秒内访问 `http://127.0.0.1:<mgmt-port>/healthz` 应返回 200 且 `peer_id` 与配置中继 PeerID 一致；失败则停服排查。记录公开中继 PeerID `<R>`。反代后所有客户端共享代理 IP，默认 `max_reservations_per_ip=8`；正式反代部署需按需调高并在 `limits` 中显式评估。
+- 记录服务 `/metrics` 基线：拨号前 `cardmind_relay_forwarded_connections_total` 与 `cardmind_relay_forwarded_bytes_total` 应为 0；A 预留后 `cardmind_relay_reservations_total/active` 增加，但转发计数仍为 0。
 
 ### 4.2 机器 A（监听端，先启动）
 
