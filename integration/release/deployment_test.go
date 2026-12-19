@@ -139,8 +139,18 @@ func TestRepoExampleConfigMatchesReleaseTemplateAndFailsClosed(t *testing.T) {
 	}
 
 	res := runServiceExpectFailClosed(t, serviceBinary(t), filepath.Join(repoRoot(t), "config", "relay.example.json"))
+	if !strings.Contains(res.stderr, "serve:") || !strings.Contains(res.stderr, "announce") {
+		t.Fatalf("unfilled repo template must fail closed on its announce placeholder: %q", res.stderr)
+	}
+
+	rendered := strings.ReplaceAll(repoCfg, "REPLACE_WITH_PUBLIC_DOMAIN", "relay.example.com")
+	renderedPath := filepath.Join(t.TempDir(), "relay.example.json")
+	if err := os.WriteFile(renderedPath, []byte(rendered), 0o600); err != nil {
+		t.Fatalf("write rendered config: %v", err)
+	}
+	res = runServiceExpectFailClosed(t, serviceBinary(t), renderedPath)
 	if !strings.Contains(res.stderr, "allowed_peers") {
-		t.Fatalf("unfilled repo template must fail on allowed_peers: %q", res.stderr)
+		t.Fatalf("rendered domain but unfilled peer placeholder must fail on allowed_peers: %q", res.stderr)
 	}
 }
 

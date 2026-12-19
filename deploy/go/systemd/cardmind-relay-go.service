@@ -2,7 +2,7 @@
 #
 # This is a template only; the repository does not install or start it.
 # Install, verification and rollback commands are in docs/go-relay-deploy.md.
-# The legacy Rust iroh relay unit and its configuration are kept untouched.
+# Configuration lives under /etc/cardmind-relay-go; this unit is self-contained.
 #
 # Resource budget for a 1 vCPU / 957 MiB host with ~320 MiB free headroom:
 # measured RSS is about 24 MiB. GOMEMLIMIT=48MiB plus systemd MemoryHigh=64M

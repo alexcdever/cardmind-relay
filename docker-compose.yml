@@ -1,21 +1,24 @@
-# Example deployment for a self-hosted relay with manual TLS certificates
-# (e.g. issued by certbot). Copy this file and config/relay.example.toml,
-# adjust paths, then: docker compose up -d
+# Self-hosted Go relay example.
+#
+# Host networking preserves the relay's loopback-only listeners:
+#   WebSocket   127.0.0.1:3341
+#   management  127.0.0.1:9092
+# The host nginx terminates public TLS and proxies exact "/" to
+# 127.0.0.1:3341. This file publishes no 80/443 or relay ports itself.
+#
+# Copy config/relay.example.json to a private path, replace the announce
+# domain and allowed PeerIDs, then run: docker compose up -d --build
+
 services:
   relay:
     build: .
     restart: unless-stopped
-    ports:
-      - "80:80"        # captive portal probe / ACME http-01 if you use letsencrypt mode
-      - "443:443"      # HTTPS relay endpoint
-      - "7842:7842/udp" # QUIC address discovery
+    network_mode: host
     volumes:
-      # Relay configuration
-      - ./config/relay.example.toml:/etc/cardmind-relay/relay.toml:ro
-      # Certbot certificates (read-only). The relay reloads them from disk
-      # every 24h, so certbot renewals need no container restart.
-      - /etc/letsencrypt/live/relay.example.com:/etc/cardmind-relay/certs:ro
-    environment:
-      # Only needed for the official deployment with enforced auth:
-      # CARDMIND_SESSION_SIGNING_KEY: "change-me"
-      RUST_LOG: info
+      - ./config/relay.example.json:/etc/cardmind-relay-go/relay.json:ro
+      - relay-identity:/var/lib/cardmind-relay-go
+
+volumes:
+  relay-identity:
+    # Keeps the Ed25519 identity across container recreation. The key file is
+    # created by `cardmind-relay init -key /var/lib/cardmind-relay-go/identity.key`.
