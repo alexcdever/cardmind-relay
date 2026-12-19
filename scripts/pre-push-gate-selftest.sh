@@ -1,10 +1,9 @@
 #!/bin/sh
-# pre-push 门禁自检：可重复跑、退出 0，覆盖验收标准 2–6（并顺带检查 sh -n 与
-# 「门禁没有任何日常可用的跳过开关」）。
+# pre-push 门禁自检：可重复跑、退出 0，覆盖「拦得住 / 只跑 Go 清单 / 缺 go 必失败」。
 #
 #   sh scripts/pre-push-gate-selftest.sh
 #
-# 前提：工作区干净；base PATH 上有 go / gofmt / timeout / cargo。
+# 前提：工作区干净；base PATH 上有 go / gofmt / timeout。
 # 如果本机 Go 不在默认 PATH 上，用仅供自检用的前缀把它加进来：
 #
 #   PRE_PUSH_GATE_SELFTEST_PATH_PREFIX=/path/to/go/bin sh scripts/pre-push-gate-selftest.sh
@@ -167,7 +166,7 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-for tool in go gofmt timeout cargo; do
+for tool in go gofmt timeout; do
   if [ -z "$(tool_path "$tool")" ]; then
     printf '%s: error: base PATH 上找不到 %s，无法自检。\n' "$TAG" "$tool" >&2
     printf '%s: error: 请把工具所在目录加进 PATH，或设置 PRE_PUSH_GATE_SELFTEST_PATH_PREFIX。\n' "$TAG" >&2
@@ -184,15 +183,9 @@ internal/relay/service.go
 README.md
 docs/go-relay.md'
 
-RUST_FILES='src/main.rs
-tests/e2e.rs
-Cargo.toml
-Cargo.lock'
-
 no_go_path=$(strip_dir "$(tool_dir go)")
-no_cargo_path=$(strip_dir "$(tool_dir cargo)")
 
-# ---------------------------------------------------------------- 验收 9：sh -n
+# ---------------------------------------------------------------- sh -n
 
 for f in "$GATE_SH" "$HOOK_SH" "$INSTALL_SH" "$SELFTEST_SH"; do
   if /bin/sh -n "$f" 2>"$TMP/shn.err"; then
@@ -223,72 +216,52 @@ else
   fi
 fi
 
-# ---------------------------------------------------------------- 验收 2：SHA ≠ HEAD
+# ---------------------------------------------------------------- SHA ≠ HEAD
 
 run_gate "$base_path" "$bogus_sha" "$head_sha" '' 0
-expect_nonzero "$gate_rc" '验收2：待推送 SHA 不等于 HEAD → 退出非 0'
-expect_contains "$TMP/gate.err" '先检出待推送的那个提交' '验收2：错误信息说明要先检出待推送的那个提交'
+expect_nonzero "$gate_rc" '待推送 SHA 不等于 HEAD → 退出非 0'
+expect_contains "$TMP/gate.err" '先检出待推送的那个提交' '错误信息说明要先检出待推送的那个提交'
 
-# ---------------------------------------------------------------- 验收 3：工作区不干净
+# ---------------------------------------------------------------- 工作区不干净
 
 : >"$untracked_file"
 run_gate "$base_path" "$head_sha" "$head_sha" '' 0
-expect_nonzero "$gate_rc" '验收3：存在未跟踪文件 → 退出非 0'
-expect_contains "$TMP/gate.err" '工作区不干净' '验收3：错误信息说明工作区不干净'
+expect_nonzero "$gate_rc" '存在未跟踪文件 → 退出非 0'
+expect_contains "$TMP/gate.err" '工作区不干净' '错误信息说明工作区不干净'
 rm -f "$untracked_file"
 
 dirty_backup="$TMP/README.md.bak"
 cp "$ROOT/README.md" "$dirty_backup"
 printf '\n<!-- pre-push-gate-selftest 临时改动 -->\n' >>"$ROOT/README.md"
 run_gate "$base_path" "$head_sha" "$head_sha" '' 0
-expect_nonzero "$gate_rc" '验收3：已跟踪文件有未提交改动 → 退出非 0'
+expect_nonzero "$gate_rc" '已跟踪文件有未提交改动 → 退出非 0'
 cp "$dirty_backup" "$ROOT/README.md"
 dirty_backup=''
 if [ -z "$(git status --porcelain)" ]; then
-  ok '验收3：自检改动已复原，工作区重新干净'
+  ok '自检改动已复原，工作区重新干净'
 else
-  bad '验收3：自检改动没有复原干净'
+  bad '自检改动没有复原干净'
   git status --porcelain >&2
 fi
 
-# ---------------------------------------------------------------- 验收 4：缺 go
+# ---------------------------------------------------------------- 缺 go
 
 run_gate "$no_go_path" "$head_sha" "$head_sha" "$GO_DOCS_FILES" 0
-expect_nonzero "$gate_rc" '验收4：PATH 上没有 go → 退出非 0'
-expect_line "$TMP/gate.err" 'pre-push-gate: error: missing-tool: go' '验收4：错误信息点名缺的是 go'
-expect_contains "$TMP/gate.err" 'go.dev' '验收4：错误信息给出怎么装 go'
-expect_not_contains "$TMP/gate.out" 'cargo test' '验收4：没有降级成只跑 Rust（stdout 无 cargo test）'
-expect_not_contains "$TMP/gate.err" 'cargo test' '验收4：没有降级成只跑 Rust（stderr 无 cargo test）'
+expect_nonzero "$gate_rc" 'PATH 上没有 go → 退出非 0'
+expect_line "$TMP/gate.err" 'pre-push-gate: error: missing-tool: go' '错误信息点名缺的是 go'
+expect_contains "$TMP/gate.err" 'go.dev' '错误信息给出怎么装 go'
+expect_not_contains "$TMP/gate.out" 'would run' '缺工具时没有降级成打印或执行其他检查'
 
-run_gate "$no_go_path" "$head_sha" "$head_sha" "$RUST_FILES" 0
-expect_nonzero "$gate_rc" '验收4：即使待检文件含 Rust，缺 go 仍然失败'
-expect_line "$TMP/gate.err" 'pre-push-gate: error: missing-tool: go' '验收4：含 Rust 时也点名缺的是 go（不降级）'
-
-# ---------------------------------------------------------------- 验收 5：只含 Go 与文档
+# ---------------------------------------------------------------- 只跑 Go 清单
 
 run_gate "$base_path" "$head_sha" "$head_sha" "$GO_DOCS_FILES" 1
-expect_zero "$gate_rc" '验收5：dry run 退出 0'
-expect_contains "$TMP/gate.out" 'DRY RUN' '验收5：dry run 打印醒目提示'
-expect_contains "$TMP/gate.out" 'gofmt -l .' '验收5：计划包含 gofmt -l'
-expect_contains "$TMP/gate.out" 'go test -mod=readonly -count=1' '验收5：计划包含 go test -mod=readonly -count=1'
-expect_contains "$TMP/gate.out" 'go vet ./...' '验收5：计划包含 go vet ./...'
-expect_contains "$TMP/gate.out" 'go mod verify' '验收5：计划包含 go mod verify'
-expect_not_contains "$TMP/gate.out" 'cargo test' '验收5：计划不含 cargo test'
-expect_not_contains "$TMP/gate.err" 'cargo test' '验收5：stderr 也不含 cargo test'
-expect_contains "$TMP/gate.err" 'rust_touched=0' '验收5：Rust 触及判据为未触及'
-
-# ---------------------------------------------------------------- 验收 6：含 Rust 源码/清单
-
-run_gate "$base_path" "$head_sha" "$head_sha" "$RUST_FILES" 1
-expect_zero "$gate_rc" '验收6：dry run 退出 0'
-expect_contains "$TMP/gate.out" 'cargo test --locked --all-features' '验收6：计划包含 cargo test --locked --all-features'
-expect_contains "$TMP/gate.out" 'go test -mod=readonly -count=1' '验收6：Go 仍然必跑'
-expect_contains "$TMP/gate.err" 'rust_touched=1' '验收6：Rust 触及判据为触及'
-
-run_gate "$no_cargo_path" "$head_sha" "$head_sha" "$RUST_FILES" 0
-expect_nonzero "$gate_rc" '验收6：触及 Rust 且 PATH 上没有 cargo → 退出非 0'
-expect_line "$TMP/gate.err" 'pre-push-gate: error: missing-tool: cargo' '验收6：错误信息点名缺的是 cargo'
-expect_contains "$TMP/gate.err" 'rustup' '验收6：错误信息给出怎么装 cargo'
+expect_zero "$gate_rc" 'dry run 退出 0'
+expect_contains "$TMP/gate.out" 'DRY RUN' 'dry run 打印醒目提示'
+expect_contains "$TMP/gate.out" 'gofmt -l .' '计划包含 gofmt -l'
+expect_contains "$TMP/gate.out" 'go test -mod=readonly -count=1' '计划包含 go test -mod=readonly -count=1'
+expect_contains "$TMP/gate.out" 'go vet ./...' '计划包含 go vet ./...'
+expect_contains "$TMP/gate.out" 'go mod verify' '计划包含 go mod verify'
+expect_contains "$TMP/gate.out" 'timeout -s KILL 180' '每条命令都有 180 秒硬超时'
 
 # ---------------------------------------------------------------- 收尾
 
