@@ -6,8 +6,11 @@
 # The host nginx terminates public TLS and proxies exact "/" to
 # 127.0.0.1:3341. This file publishes no 80/443 or relay ports itself.
 #
-# Copy config/relay.example.json to a private path, replace the announce
-# domain and allowed PeerIDs, then run: docker compose up -d --build
+# Edit ./config/relay.example.json in place: it is not a secret, just replace
+# the placeholder announce domain and allowed PeerIDs, then run:
+#   docker compose up -d --build
+# If you need a private copy, change only the left side of the config bind
+# mount below and keep /etc/cardmind-relay-go/relay.json as the container path.
 
 services:
   relay:

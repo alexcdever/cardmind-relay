@@ -106,11 +106,13 @@ func TestComposeUsesHostNetworkAndLoopbackConfig(t *testing.T) {
 		"TLS",
 		"127.0.0.1:3341",
 		"127.0.0.1:9092",
+		"Edit ./config/relay.example.json",
+		"keep /etc/cardmind-relay-go/relay.json as the container path",
 	})
 	lower := strings.ToLower(compose)
 	for _, forbidden := range []string{
 		"rust_log", "ports:", ".toml", legacyProtocol(), "7842", "80:80", "443:443",
-		"0.0.0.0", "relay.alexc.cn",
+		"0.0.0.0", "relay.alexc.cn", "copy config/relay.example.json",
 	} {
 		if strings.Contains(lower, strings.ToLower(forbidden)) {
 			t.Fatalf("docker-compose.yml contains obsolete or public exposure detail %q", forbidden)
@@ -216,8 +218,10 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		"nginx",
 		"/p2p-circuit",
 		"relay-probe",
+		"直接编辑",
+		"relay-identity",
 	})
-	for _, forbidden := range []string{legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091", "未部署", "未验证"} {
+	for _, forbidden := range []string{legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091", "未部署", "未验证", "./data"} {
 		if strings.Contains(strings.ToLower(selfHost), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/self-host.md contains obsolete content %q", forbidden)
 		}

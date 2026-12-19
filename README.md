@@ -48,6 +48,9 @@ go test -mod=readonly -count=1 -timeout=170s ./...
 /tmp/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json
 ```
 
+示例里的 `/var/lib`、`/etc` 是部署路径；本地试跑需换成可写路径，或先准备
+目录与权限。
+
 仓库内的 `config/relay.example.json` 与 `deploy/go/relay.example.json` 是同一份
 契约模板，含明确非法的占位域名和占位 PeerID；未替换时服务失败关闭：
 

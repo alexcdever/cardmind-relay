@@ -137,18 +137,21 @@ sudo ss -ltnp | grep -E ':(3341|9092)\b'
 终止。
 
 ```bash
-sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" ./data
-# 先生成身份到命名卷（或把 ./data 换成 compose 中的绑定挂载）
+# 先生成身份到命名卷。relay-identity 是 compose 中唯一的身份持久化位置。
 docker compose run --rm --entrypoint /usr/local/bin/cardmind-relay relay \
   init -key /var/lib/cardmind-relay-go/identity.key
 
-# 编辑 config/relay.example.json，替换域名与 allowed_peers 后：
+# 直接编辑仓库里的 config/relay.example.json（它不是密钥）：
+# 替换 announce 占位域名与 allowed_peers 占位 PeerID，然后启动。
 docker compose up -d --build
 docker compose logs -f relay
 ```
 
 - 配置挂载：`./config/relay.example.json:/etc/cardmind-relay-go/relay.json:ro`。
-- 身份持久化：命名卷 `relay-identity` 挂到 `/var/lib/cardmind-relay-go`。
+  直接编辑这个文件即可；如需私有副本，只改 Compose 挂载的左侧路径，右侧容器
+  路径保持 `/etc/cardmind-relay-go/relay.json` 不变。
+- 身份持久化：只使用命名卷 `relay-identity`，挂到
+  `/var/lib/cardmind-relay-go`；不要额外创建绑定挂载目录。
 - 宿主机 nginx 仍按第 3.4 节代理到 `127.0.0.1:3341`。
 
 容器与 systemd 二选一，不要同时启动两个使用同一回环端口的实例。
