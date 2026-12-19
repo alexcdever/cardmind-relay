@@ -14,10 +14,22 @@ func TestDocsDescribeVerifiableBoundary(t *testing.T) {
 		t.Fatalf("docs/go-relay.md missing: %v", err)
 	}
 	text := string(data)
-	required := []string{"Noise", "p2p-circuit", "指标", "日志", "落盘", "边界", "回环", "双异网"}
+	required := []string{
+		"Noise", "p2p-circuit", "指标", "日志", "落盘", "边界", "回环", "双异网",
+		"init -key", "serve -config", "allowed_peers", "GET /healthz", "GET /metrics",
+		"2026-12-18", "1a2d7ae", "30I1XzvV", "CBxt5", "active",
+	}
 	for _, want := range required {
 		if !strings.Contains(text, want) {
 			t.Fatalf("docs/go-relay.md missing boundary term %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"未部署", "未验证", "Rust", "3340", "9091", "[auth]", "session_signing_key",
+		"auth_service_url", "POST /session",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("docs/go-relay.md still contains obsolete content %q", forbidden)
 		}
 	}
 }
