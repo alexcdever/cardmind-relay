@@ -7,8 +7,9 @@
 ## 生产状态
 
 - Go 服务已于 **2026-12-18** 部署，release **`1a2d7ae`**。
-- 生产域名在本文与发布包中以占位域名 `relay.example.com` 指代，真实域名只
-  出现在 README 等不打包文档。
+- 仓库文档与示例模板只写占位域名 `relay.example.com`；发布包在打包时按
+  `--domain` 把真实域名渲染进包内 `config/relay.example.json` 与
+  `BUILD_INFO`，不把真实域名写进仓库。
 - 健康检查返回的公网 PeerID 为 **`30I1XzvV…CBxt5`**，服务状态 **active**。
 - 公网 TLS 由宿主机 nginx 终止，只转发精确 `/` 的 WebSocket Upgrade 到
   `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`。

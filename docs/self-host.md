@@ -119,14 +119,30 @@ sudo certbot certonly --standalone -d relay.example.com
 如果 80/tcp 被其他服务占用，先停止占用它的服务，或改用 webroot 模式；不要在
 nginx 仍监听 80 时运行 `--standalone`。
 
-在现有域名的 TLS 443 `server { }` 中按
-`deploy/go/nginx/cardmind-relay-go-server.conf` 加入 include，并把
-`deploy/go/nginx/cardmind-relay-go-map.conf` 放到 `http { }` 作用域；两份模板
-只代理精确 `/` 的 WebSocket Upgrade 到 `127.0.0.1:3341`，不代理
-`/healthz` 或 `/metrics`。
+在现有域名的 TLS 443 `server { }` 中手工加入 server 片段 include；map 片段只
+能放在 `http { }` 作用域，server 片段只放在现有 server 块内。发布包流程用
+`$RELEASE/deploy/nginx/` 下的文件：
 
 ```bash
 sudo cp -a /etc/nginx "/var/backups/nginx-$(date +%Y%m%d%H%M%S)"
+sudo install -d -m 0755 /etc/nginx/snippets
+sudo install -m 0644 "$RELEASE/deploy/nginx/cardmind-relay-go-map.conf" \
+  /etc/nginx/conf.d/cardmind-relay-go-map.conf
+sudo install -m 0644 "$RELEASE/deploy/nginx/cardmind-relay-go-server.conf" \
+  /etc/nginx/snippets/cardmind-relay-go-server.conf
+```
+
+在现有域名的 TLS 443 `server { }` 内、原有 `error_page` 指令附近手工加入：
+
+```nginx
+include /etc/nginx/snippets/cardmind-relay-go-server.conf;
+```
+
+两份模板只代理精确 `/` 的 WebSocket Upgrade 到 `127.0.0.1:3341`，不代理
+`/healthz` 或 `/metrics`。源码构建流程把上面的
+`$RELEASE/deploy/nginx/` 换成仓库的 `deploy/go/nginx/`。
+
+```bash
 sudo nginx -t
 # 证书已签发且配置检查通过后再启动 nginx，让 443 对外服务。
 sudo systemctl start nginx
@@ -135,12 +151,14 @@ sudo systemctl start nginx
 ### 3.5 systemd 单元
 
 ```bash
-sudo install -m 0644 deploy/go/systemd/cardmind-relay-go.service \
+sudo install -m 0644 "$RELEASE/deploy/systemd/cardmind-relay-go.service" \
   /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now cardmind-relay-go.service
 sudo systemctl status cardmind-relay-go.service --no-pager
 ```
+
+源码构建流程改用仓库的 `deploy/go/systemd/cardmind-relay-go.service`。
 
 单元以非 root 用户运行，`ExecStart` 为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
@@ -165,7 +183,12 @@ sudo ss -ltnp | grep -E ':(3341|9092)\b'
 终止。
 
 ```bash
-# 先生成身份到命名卷。relay-identity 是 compose 中唯一的身份持久化位置。
+# 首次挂载的命名卷可能由 root 拥有；先一次性修属主，保证 UID 10001 可写。
+# 本机没有 Docker daemon，这一步未在本机实测；执行后确认 init 成功。
+docker compose run --rm --user 0 --entrypoint chown relay \
+  -R 10001:10001 /var/lib/cardmind-relay-go
+
+# 再生成身份到命名卷。relay-identity 是 compose 中唯一的身份持久化位置。
 docker compose run --rm --entrypoint /usr/local/bin/cardmind-relay relay \
   init -key /var/lib/cardmind-relay-go/identity.key
 
@@ -188,8 +211,17 @@ docker compose logs -f relay
 
 ## 5. 分机验收
 
-在两台真实不同网络的主机 A、B 上分别生成身份，只交换公开 PeerID，并把两者
-加入服务端 `allowed_peers` 后重启服务：
+在两台真实不同网络的主机 A、B 上分别操作。先把同一发布包放到两台主机，并在
+每台机器安装探针、创建私有身份目录：
+
+```bash
+sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe
+sudo install -m 0755 "$RELEASE/bin/linux-amd64/relay-probe" /usr/local/bin/relay-probe
+```
+
+源码构建流程把 `$RELEASE/bin/linux-amd64/relay-probe` 换成
+`/tmp/relay-probe-source`，或在两台机器上先安装该产物。然后两台各自生成
+身份，只交换公开 PeerID，并把两者加入服务端 `allowed_peers` 后重启服务：
 
 ```bash
 relay-probe keygen -key /var/lib/cardmind-relay-probe/a.key

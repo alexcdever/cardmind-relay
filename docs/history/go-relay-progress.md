@@ -1,6 +1,6 @@
 # Go 受限中继进度台账（p04）
 
-> **历史文档，仅记录已结束的 Rust/iroh 阶段，不再适用。** 当前 Go 契约见
+> **Go 阶段历史过程稿（历史文档），不再适用。** 当前 Go 契约见
 > [`docs/protocol.md`](../protocol.md)，项目入口见 [`README.md`](../../README.md)。
 
 以下是历史进度原文：

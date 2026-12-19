@@ -112,6 +112,8 @@ func TestComposeUsesHostNetworkAndLoopbackConfig(t *testing.T) {
 		"chmod 0644",
 		"chown 10001",
 		"0600",
+		"--user 0 --entrypoint chown relay",
+		"-R 10001:10001 /var/lib/cardmind-relay-go",
 	})
 	lower := strings.ToLower(compose)
 	for _, forbidden := range []string{
@@ -231,6 +233,18 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		`REV=$(cat "$RELEASE/REVISION")`,
 		`"$RELEASE/bin/linux-amd64/cardmind-relay"`,
 		`"$RELEASE/config/relay.example.json"`,
+		`"$RELEASE/deploy/nginx/cardmind-relay-go-map.conf"`,
+		`"$RELEASE/deploy/nginx/cardmind-relay-go-server.conf"`,
+		`"$RELEASE/deploy/systemd/cardmind-relay-go.service"`,
+		"install -d -m 0755 /etc/nginx/snippets",
+		"/etc/nginx/conf.d/cardmind-relay-go-map.conf",
+		"/etc/nginx/snippets/cardmind-relay-go-server.conf",
+		"include /etc/nginx/snippets/cardmind-relay-go-server.conf;",
+		`install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/cardmind-relay-probe`,
+		`install -m 0755 "$RELEASE/bin/linux-amd64/relay-probe" /usr/local/bin/relay-probe`,
+		"--user 0 --entrypoint chown relay",
+		"-R 10001:10001 /var/lib/cardmind-relay-go",
+		"Docker daemon",
 		"systemctl stop nginx",
 		"certbot certonly --standalone",
 		"systemctl start nginx",
@@ -283,7 +297,7 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 func TestHistoryDocsAreIndexedAndBannered(t *testing.T) {
 	readme := readRepoFile(t, "README.md")
 	requireDocSubstrings(t, "README.md history index", readme, []string{
-		"旧 iroh 协议",
+		"旧 " + legacyProtocol() + " 协议",
 		"Go 阶段",
 		"不再适用",
 	})
@@ -300,6 +314,9 @@ func TestHistoryDocsAreIndexedAndBannered(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s missing history banner term %q", rel, want)
 			}
+		}
+		if rel != historyProtocolDoc() && !strings.Contains(text, "Go 阶段历史过程稿") {
+			t.Fatalf("%s must be labelled as a Go-stage history draft", rel)
 		}
 	}
 	for _, gone := range []string{"docs/protocol-" + legacyProtocol() + ".md", "docs/go-relay-plan.md", "docs/go-relay-progress.md"} {
@@ -338,6 +355,13 @@ func TestGoOpsDocsRecordProductionDeployment(t *testing.T) {
 			}
 		}
 	}
+	relayDoc := readRepoFile(t, "docs/go-relay.md")
+	requireDocSubstrings(t, "docs/go-relay.md domain contract", relayDoc, []string{
+		"仓库文档与示例模板只写占位域名",
+		"--domain",
+		"BUILD_INFO",
+		"不把真实域名写进仓库",
+	})
 }
 
 func TestPrePushGateAndSelftestAreGoOnly(t *testing.T) {
