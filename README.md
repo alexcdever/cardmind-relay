@@ -170,7 +170,8 @@ sh scripts/pre-push-gate-selftest.sh
 
 ## 历史文档
 
-以下文档仅记录已结束的 Rust/iroh 阶段，不再适用：
+以下为历史过程稿，均不再适用；其中旧 iroh 协议属于已结束的 Rust/iroh 阶段，
+Go 计划与进度是 Go 阶段的记录：
 
 - [旧 iroh 协议（历史）](docs/history/protocol-iroh.md)
 - [Go 受限中继计划（历史过程稿）](docs/history/go-relay-plan.md)

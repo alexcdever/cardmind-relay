@@ -7,7 +7,8 @@
 
 ## 1. 前提
 
-- 一台有公网 IP 的 Linux 主机（x86_64 或 arm64），1 核 / 512 MB 可运行。
+- 一台有公网 IP 的 Linux 主机（1 核 / 512 MB 可运行）。发布包提供
+  linux/amd64 中继二进制；arm64 主机需从源码构建中继。
 - 一个指向该主机的域名，例如 `relay.example.com`。
 - 防火墙放行 **80/tcp**（certbot 签发）与 **443/tcp**（nginx TLS）。
 - 不需要放行 3341/9092：它们只绑定 `127.0.0.1`。
@@ -15,23 +16,31 @@
 
 ## 2. 取得二进制
 
-从发布包安装（推荐）：
+### 2.1 发布包（推荐）
+
+发布包只提供 linux/amd64 的 `cardmind-relay`；在仓库根执行：
 
 ```bash
-bash scripts/package-release.sh --domain relay.example.com
-# stdout 输出 /tmp/cardmind-relay-release.XXXXXX
+RELEASE=$(bash scripts/package-release.sh --domain relay.example.com)
+# stdout 只有发布目录路径，例如 /tmp/cardmind-relay-release.XXXXXX
+cat "$RELEASE/REVISION"
 ```
 
-或从源码构建：
+### 2.2 源码构建（arm64 或本地开发）
+
+arm64 中继主机，或需要从当前源码构建时，使用独立产物路径：
 
 ```bash
-go build -mod=readonly -trimpath -o /tmp/cardmind-relay ./cmd/cardmind-relay
-go build -mod=readonly -trimpath -o /tmp/relay-probe ./cmd/relay-probe
+go build -mod=readonly -trimpath -o /tmp/cardmind-relay-source ./cmd/cardmind-relay
+go build -mod=readonly -trimpath -o /tmp/relay-probe-source ./cmd/relay-probe
 ```
+
+发布包里的 `relay-probe` 另有 darwin/arm64 版本；它只是分机验收工具，不能
+替代 linux/arm64 的中继二进制。
 
 ## 3. systemd 路径
 
-### 3.1 用户、目录与二进制
+### 3.1 用户、目录与二进制（发布包）
 
 ```bash
 sudo groupadd --system cardmind-relay
@@ -39,14 +48,19 @@ sudo useradd --system --gid cardmind-relay \
   --home-dir /var/lib/cardmind-relay-go --no-create-home \
   --shell /usr/sbin/nologin cardmind-relay
 
-REV=1a2d7ae
+RELEASE=$(bash scripts/package-release.sh --domain relay.example.com)
+REV=$(cat "$RELEASE/REVISION")
 sudo install -d -m 0755 "/usr/local/lib/cardmind-relay-go/releases/$REV"
-sudo install -m 0755 /tmp/cardmind-relay \
+sudo install -m 0755 "$RELEASE/bin/linux-amd64/cardmind-relay" \
   "/usr/local/lib/cardmind-relay-go/releases/$REV/cardmind-relay"
 sudo ln -sfn "releases/$REV" /usr/local/lib/cardmind-relay-go/current
 
 sudo install -d -m 0700 -o cardmind-relay -g cardmind-relay /var/lib/cardmind-relay-go
 ```
+
+若走第 2.2 节源码构建（例如 arm64），把上面的
+`"$RELEASE/bin/linux-amd64/cardmind-relay"` 替换为
+`/tmp/cardmind-relay-source`；`REV` 可改用当前源码提交号，其余安装路径不变。
 
 ### 3.2 身份
 
@@ -62,13 +76,21 @@ sudo -u cardmind-relay /usr/local/lib/cardmind-relay-go/current/cardmind-relay \
 
 ```bash
 sudo install -d -m 0750 -o root -g cardmind-relay /etc/cardmind-relay-go
+
+# 发布包流程（$RELEASE 来自 3.1）：announce 已按 --domain 渲染。
 sudo install -m 0640 -o root -g cardmind-relay \
-  config/relay.example.json /etc/cardmind-relay-go/relay.json
+  "$RELEASE/config/relay.example.json" /etc/cardmind-relay-go/relay.json
+
+# 源码构建流程：改用仓库模板（下面会手动替换 announce 占位域名）。
+# sudo install -m 0640 -o root -g cardmind-relay \
+#   config/relay.example.json /etc/cardmind-relay-go/relay.json
+
 sudoedit /etc/cardmind-relay-go/relay.json
 ```
 
-把 `REPLACE_WITH_PUBLIC_DOMAIN` 换成你的公网域名，把
-`REPLACE_WITH_ALLOWED_TEST_PEER_ID` 换成明确允许的公开 PeerID 数组：
+发布包流程只需把 `REPLACE_WITH_ALLOWED_TEST_PEER_ID` 换成明确允许的公开
+PeerID 数组；源码构建流程还要把 `REPLACE_WITH_PUBLIC_DOMAIN` 换成你的公网
+域名。
 
 ```json
 {
@@ -89,8 +111,13 @@ sudoedit /etc/cardmind-relay-go/relay.json
 
 ```bash
 sudo apt install certbot nginx
+# standalone 模式需要独占 80/tcp；先停 nginx，签发后再启动。
+sudo systemctl stop nginx
 sudo certbot certonly --standalone -d relay.example.com
 ```
+
+如果 80/tcp 被其他服务占用，先停止占用它的服务，或改用 webroot 模式；不要在
+nginx 仍监听 80 时运行 `--standalone`。
 
 在现有域名的 TLS 443 `server { }` 中按
 `deploy/go/nginx/cardmind-relay-go-server.conf` 加入 include，并把
@@ -101,7 +128,8 @@ sudo certbot certonly --standalone -d relay.example.com
 ```bash
 sudo cp -a /etc/nginx "/var/backups/nginx-$(date +%Y%m%d%H%M%S)"
 sudo nginx -t
-sudo systemctl reload nginx
+# 证书已签发且配置检查通过后再启动 nginx，让 443 对外服务。
+sudo systemctl start nginx
 ```
 
 ### 3.5 systemd 单元
@@ -150,6 +178,8 @@ docker compose logs -f relay
 - 配置挂载：`./config/relay.example.json:/etc/cardmind-relay-go/relay.json:ro`。
   直接编辑这个文件即可；如需私有副本，只改 Compose 挂载的左侧路径，右侧容器
   路径保持 `/etc/cardmind-relay-go/relay.json` 不变。
+- 配置无需保密，但容器以 UID 10001 运行，挂载文件必须让该 UID 可读：
+  例如 `chmod 0644` 或 `chown 10001`；主机上权限为 0600 的文件在容器内读不到。
 - 身份持久化：只使用命名卷 `relay-identity`，挂到
   `/var/lib/cardmind-relay-go`；不要额外创建绑定挂载目录。
 - 宿主机 nginx 仍按第 3.4 节代理到 `127.0.0.1:3341`。

@@ -58,6 +58,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"shasum -a 256 -c SHA256SUMS",
 		"REVISION",
 		"BUILD_INFO",
+		"渲染进包内",
+		"不会把真实域名写进仓库",
 		"go.mod",
 		"go.sum",
 		"mktemp",

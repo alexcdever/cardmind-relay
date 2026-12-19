@@ -108,6 +108,10 @@ func TestComposeUsesHostNetworkAndLoopbackConfig(t *testing.T) {
 		"127.0.0.1:9092",
 		"Edit ./config/relay.example.json",
 		"keep /etc/cardmind-relay-go/relay.json as the container path",
+		"UID 10001",
+		"chmod 0644",
+		"chown 10001",
+		"0600",
 	})
 	lower := strings.ToLower(compose)
 	for _, forbidden := range []string{
@@ -220,11 +224,33 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		"relay-probe",
 		"直接编辑",
 		"relay-identity",
+		"linux/amd64",
+		"arm64",
+		"源码构建",
+		`RELEASE=$(bash scripts/package-release.sh`,
+		`REV=$(cat "$RELEASE/REVISION")`,
+		`"$RELEASE/bin/linux-amd64/cardmind-relay"`,
+		`"$RELEASE/config/relay.example.json"`,
+		"systemctl stop nginx",
+		"certbot certonly --standalone",
+		"systemctl start nginx",
+		"UID 10001",
+		"chmod 0644",
+		"chown 10001",
 	})
-	for _, forbidden := range []string{legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091", "未部署", "未验证", "./data"} {
+	for _, forbidden := range []string{
+		legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091", "未部署", "未验证",
+		"./data", "REV=1a2d7ae", "sudo install -m 0755 /tmp/cardmind-relay ",
+	} {
 		if strings.Contains(strings.ToLower(selfHost), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/self-host.md contains obsolete content %q", forbidden)
 		}
+	}
+	stop := strings.Index(selfHost, "systemctl stop nginx")
+	cert := strings.Index(selfHost, "certbot certonly --standalone")
+	start := strings.Index(selfHost, "systemctl start nginx")
+	if stop < 0 || cert < 0 || start < 0 || stop > cert || cert > start {
+		t.Fatalf("docs/self-host.md certbot/nginx order is unsafe: stop=%d cert=%d start=%d", stop, cert, start)
 	}
 
 	protocol := readRepoFile(t, "docs/protocol.md")
@@ -256,6 +282,11 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 
 func TestHistoryDocsAreIndexedAndBannered(t *testing.T) {
 	readme := readRepoFile(t, "README.md")
+	requireDocSubstrings(t, "README.md history index", readme, []string{
+		"旧 iroh 协议",
+		"Go 阶段",
+		"不再适用",
+	})
 	for _, rel := range []string{
 		historyProtocolDoc(),
 		"docs/history/go-relay-plan.md",

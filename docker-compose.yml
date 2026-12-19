@@ -11,6 +11,10 @@
 #   docker compose up -d --build
 # If you need a private copy, change only the left side of the config bind
 # mount below and keep /etc/cardmind-relay-go/relay.json as the container path.
+#
+# The container runs as UID 10001. The config is not secret, but the mounted
+# file must be readable by that UID (for example chmod 0644 or chown 10001);
+# a host file mode of 0600 is not readable inside the container.
 
 services:
   relay:
