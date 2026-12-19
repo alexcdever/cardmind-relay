@@ -1,0 +1,27 @@
+#!/bin/sh
+# pre-push 薄壳（被 Git 跟踪）。
+#
+# 这个文件由 scripts/install-git-hooks.sh 复制到
+# $(git rev-parse --git-common-dir)/hooks/pre-push。
+# 它只做一件事：用 git rev-parse --show-toplevel 定位仓库根，然后 exec 到
+# scripts/pre-push-gate.sh。不用 core.hooksPath —— 相对路径在子目录下 push 会解析错。
+#
+# git 调用 pre-push 时：参数是 <remote_name> <remote_url>，待推送的 ref 走 stdin。
+# 这些参数原样传给门禁脚本（门禁只读 stdin）。
+
+set -eu
+
+root=$(git rev-parse --show-toplevel) || {
+  printf 'pre-push: error: 无法定位仓库根（git rev-parse --show-toplevel 失败），门禁中止。\n' >&2
+  exit 1
+}
+
+gate="$root/scripts/pre-push-gate.sh"
+
+if [ ! -f "$gate" ]; then
+  printf 'pre-push: error: 找不到门禁脚本 %s\n' "$gate" >&2
+  printf 'pre-push: error: 请确认当前分支已包含 scripts/pre-push-gate.sh（合并后重跑 scripts/install-git-hooks.sh）。\n' >&2
+  exit 1
+fi
+
+exec /bin/sh "$gate" "$@"
