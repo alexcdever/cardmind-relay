@@ -144,6 +144,24 @@ End-to-end coverage includes two real iroh endpoints exchanging encrypted
 traffic through an in-process relay instance (including auth
 admission/revocation scenarios); see `tests/e2e.rs`.
 
+## Pre-push 门禁（面向 Go）
+
+push 前的全量测试门禁已纳入版本管理，安装一次即可对所有 worktree 生效：
+
+```bash
+sh scripts/install-git-hooks.sh
+```
+
+- **Go 必跑**：`gofmt -l .`、`go test -mod=readonly -count=1 -timeout=170s ./...`、
+  `go vet ./...`、`go mod verify`。
+- **Rust 只在本次改动触及 Rust 源码/清单时才跑** `cargo test --locked --all-features`。
+- 工具链缺失（`go` / `gofmt` / `cargo` / `timeout`）一律点名并给出安装提示后失败，
+  不静默跳过、不降级成只跑一部分检查。
+- 门禁自检：`sh scripts/pre-push-gate-selftest.sh`（可重复跑）。
+
+规则全文、Rust 触及判据、自检用法与仅供自检使用的环境变量见
+[`docs/pre-push-gate.md`](docs/pre-push-gate.md)。
+
 ## What this relay deliberately does not do
 
 - No store-and-forward, no mailbox, no message retention — sync requires
