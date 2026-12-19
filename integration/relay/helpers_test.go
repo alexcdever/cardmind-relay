@@ -82,6 +82,14 @@ func cleanupBuild() {
 	}
 }
 
+// writeIdentityFileWithMode 按调用方要求的权限写身份密钥文件。
+func writeIdentityFileWithMode(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatalf("write identity file %s: %v", path, err)
+	}
+}
+
 func runCLI(t *testing.T, bin string, args ...string) (string, string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

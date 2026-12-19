@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,6 +60,28 @@ func assertHealthzIdentity(t *testing.T, healthURL, wantPeerID string) {
 	}
 	if health.Status != "ok" || health.PeerID != wantPeerID {
 		t.Fatalf("healthz = %+v, want status ok peer_id %s", health, wantPeerID)
+	}
+}
+
+// TestIdentityFixtureSetsRequestedModeRegardlessOfUmask 锁死夹具契约：身份文件夹具落盘的权限
+// 必须等于调用方要求的权限，与当前 umask 无关。os.WriteFile 的权限会被 umask 屏蔽，
+// 夹具若不显式 chmod，「权限过宽」用例的前提就不成立。
+func TestIdentityFixtureSetsRequestedModeRegardlessOfUmask(t *testing.T) {
+	previous := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(previous) })
+
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod identity dir: %v", err)
+	}
+	path := filepath.Join(dir, "identity.key")
+	writeIdentityFileWithMode(t, path, []byte("fixture"), 0o644)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("fixture wrote %s with mode %04o, want 0644: 夹具没把权限设成要求的值", path, got)
 	}
 }
 

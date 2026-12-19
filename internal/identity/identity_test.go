@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -38,6 +40,27 @@ func writeKeyFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, data, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestWriteKeyFileSetsRequestedModeRegardlessOfUmask 锁死夹具契约：writeKeyFile 落盘的权限
+// 必须等于调用方要求的权限，与当前 umask 无关。os.WriteFile 的权限会被 umask 屏蔽，
+// 夹具若不显式 chmod，「权限过宽」用例的前提就不成立。
+func TestWriteKeyFileSetsRequestedModeRegardlessOfUmask(t *testing.T) {
+	previous := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(previous) })
+
+	dir := newTestDir(t)
+	for _, mode := range []os.FileMode{0o600, 0o640, 0o644} {
+		path := filepath.Join(dir, fmt.Sprintf("key-%04o", mode))
+		writeKeyFile(t, path, []byte("fixture"), mode)
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm(); got != mode.Perm() {
+			t.Fatalf("fixture wrote %s with mode %04o, want %04o: 夹具没把权限设成要求的值", path, got, mode.Perm())
+		}
 	}
 }
 
