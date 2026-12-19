@@ -1,3 +1,6 @@
+> **历史文档，仅记录已结束的 Rust/iroh 阶段，不再适用。** 当前 Go 契约见
+> [`docs/protocol.md`](../protocol.md)，项目入口见 [`README.md`](../../README.md)。
+
 # Go 受限中继进度台账（p04）
 
 > 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay`、`p04-probe`、`p04-release` 与 `p04-id` 已完成（`p04-release` 仅本机脚本/模板/文档与本机同源实测，不是实际部署；含探针私钥目录属主命令修正；`p04-id` 仅本机真实 CLI/HTTP 复验与测试补充，生产 journal 只读核对因本机 SSH 不可达未完成，无代码修复、无新 release）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。

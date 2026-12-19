@@ -1,263 +1,117 @@
-# cardmind-relay protocol — client ↔ relay ↔ licensing-service
+# cardmind-relay 协议契约
 
-> Status: implemented contract, verified end-to-end against a live
-> licensing-service instance. The responsibility split is deliberate: **the
-> relay mints its own session tokens**; licensing-service only verifies
-> licenses (`verify_license`) and serves the revocation list (`revocations`).
-> The relay implements against licensing-service `docs/api.md` (developed in
-> `alexcdever/licensing-service`); where the two diverge, the api.md shapes
-> win. Every licensing-service call carries `Authorization: Bearer <key>`
-> with a verification-tier key — the global relay key or the project's
-> verify key, per licensing-service `docs/api.md`.
+本文描述当前仓库中 Go 版 `cardmind-relay` 的真实契约。它不描述历史实现，
+也不包含未实现的 license 或 session 端点。
 
-## 0. Threat model in one paragraph
+## 1. 定位
 
-The relay is a **mere conduit**. All payload traffic is iroh QUIC/TLS
-ciphertext, end-to-end encrypted between the two user devices. The relay
-cannot decrypt it, does not inspect envelopes, and stores nothing. The only
-plaintext artifacts that exist at the relay are:
+cardmind-relay 是 CardMind 端到端加密同步的**受限 libp2p Circuit Relay v2**。
+两端设备通过中继建立受限电路，中继只转发 Noise 密文流，不读取内容、不存储
+消息，也不提供匿名转发。
 
-1. the **auth token** the client presents when connecting, and
-2. **connection metadata**: endpoint id (public key), connect/disconnect
-   times, aggregate byte counters.
+## 2. 传输与协议栈
 
-Tokens are never logged. Endpoint ids are logged in redacted short form.
-
-## 1. Transport
-
-The relay speaks the stock [iroh relay
-protocol](https://github.com/n0-computer/iroh) (v1.4.x line), unchanged:
-
-| Endpoint | Purpose |
+| 层 | 当前实现 |
 |---|---|
-| `HTTPS /relay` | WebSocket upgrade, main relay channel |
-| `HTTP(S) /ping` | latency probe (net_report) |
-| `HTTP /generate_204` | captive portal probe |
-| `UDP <quic.bind_addr>` (optional; commonly `:7842`) | QUIC address discovery (QAD) |
+| 公网入口 | 宿主机 nginx 终止 TLS 443，只代理精确 `/` 的 WebSocket Upgrade |
+| 中继监听 | `/ip4/127.0.0.1/tcp/3341/ws`（仅回环） |
+| 传输 | WebSocket |
+| 安全层 | libp2p Noise |
+| 中继协议 | libp2p Circuit Relay v2 |
+| 电路路径 | `/p2p-circuit` |
+| 管理口 | `127.0.0.1:9092`（仅回环） |
 
-CardMind clients point at the relay with a relay URL, e.g.
-`https://relay.example.com` (see README § client integration).
+服务不启用其他 libp2p 传输，也不配置发现、bootstrap、自动中继、NAT 穿透或
+公网拨号。客户端看到的公告地址只有配置的 `announce`，例如
+`/dns/relay.example.com/tcp/443/tls/ws`，不会看到回环或 IP 地址。
 
-## 2. Authentication modes
+## 3. 身份与 PeerID
 
-| Mode | Config | Behavior |
-|---|---|---|
-| **anonymous** | no `[auth]` section | everyone admitted — third-party/self-host default |
-| **enforced** | `[auth]` with `auth_service_url` | token required; verified as below |
-| **mock** | `[auth]` without `auth_service_url` | any non-empty token admitted — development only, never expose publicly |
+- 中继身份是 Ed25519 密钥，由 `cardmind-relay init -key <绝对路径>` 生成，
+  私钥文件权限 0600，目录 0700；`init` 只向 stdout 打印公开 PeerID。
+- `serve -config <绝对路径>` 读取同一身份文件，重启后 PeerID 不变。
+- 客户端与中继的 PeerID 都是公开信息；私钥不进入配置、日志、发布包或网络。
 
-In enforced mode the client presents its token either as an
-`Authorization: Bearer <token>` header (native clients) or a `?token=`
-query parameter (browser/Wasm clients). Both are standard iroh-relay
-conveyances (`RelayConfig::with_auth_token` in iroh ≥ 1.4).
+## 4. 预留与 voucher
 
-## 3. Token types
+客户端向中继发起 Circuit Relay v2 预留。中继在允许预留时返回 voucher：
 
-### 3.1 License (issued by licensing-service)
+- voucher 由中继身份签名，绑定 Relay PeerID、预留 PeerID 与到期时间；
+- voucher 中的限额与配置的 `circuit_duration_seconds`、`circuit_bytes` 一致；
+- 成功预留后，中继在公告地址后附加 `/p2p/<relay PeerID>`，例如
+  `/dns/relay.example.com/tcp/443/tls/ws/p2p/<R>`；
+- 预留有 TTL，过期或释放后需要重新预留。
 
-HS256 JWT signed with the project's secret — licensing-service is its sole
-issuer; the relay never validates this signature itself, it delegates to
-`verify_license`. Claims (matching licensing-service `LicenseClaims`):
+voucher 只用于证明中继对本次预留的授权，不是用户内容，也不包含私钥。
 
-```json
-{
-  "sub": "<subscription-id>",
-  "pid": "<project-id>",
-  "kind": "<plan-code, e.g. purchase>",
-  "dl": 5,
-  "iat": 1765000000,
-  "exp": 1767600000   // omitted for permanent licenses
-}
-```
+## 5. 连接许可
 
-### 3.2 Relay session token (used for connections)
+许可完全由静态 `allowed_peers` PeerID 白名单决定：
 
-HS256 JWT **minted by the relay itself** with its own private session
-signing key (`auth.session_signing_key`). licensing-service never sees
-these tokens and has no minting authority over the relay — the key is the
-relay's alone, which is exactly what makes local verification sound.
-Claims:
+- 只有白名单内的 PeerID 能建立预留；
+- 只有白名单内的源 Peer 能向白名单内的目标 Peer 发起 `/p2p-circuit` 拨号；
+- 非白名单 Peer、未预留目标、非法目标与任意公网转发都被拒绝；
+- 判断不基于来源 IP，因此 nginx 反代后的共享回环 IP 不会改变白名单语义；
+- 不存在匿名模式、通配放行或静默降级。
 
-```json
-{
-  "sub": "<subscription-id>",
-  "dev": "<device-id>",
-  "iat": 1765000000,
-  "exp": 1767600000
-}
-```
+`allowed_peers` 必须是非空、无重复、合法的 libp2p PeerID 数组。留空、重复或
+非法 PeerID 会让服务启动失败关闭。
 
-`sub` is the subscription id exactly as licensing-service's
-`verify_license` reported it — that is the link the revocation blacklist
-matches against.
+## 6. 限额
 
-Validity: **30 days** from issuance, fixed by the relay.
+`limits` 是可选严格 JSON 对象，省略任一键时使用低内存默认值。限额进入
+libp2p ResourceManager 与 Circuit Relay v2 资源控制：
 
-> Design note: the session token is the relay's **own connection
-> credential**, so the relay is its sole issuer. licensing-service's job
-> ends at attesting license validity (`verify_license`) and publishing
-> revocations. Because the signing key never leaves the relay, there is no
-> shared-secret surface at all: a compromised licensing-service cannot mint
-> relay sessions, and the relay operator rotating the key invalidates all
-> sessions at once — the only "key distribution" there is.
+| 配置键 | 作用 |
+|---|---|
+| `reservation_ttl_seconds` | 预留有效期 |
+| `max_reservations` | 全局预留上限 |
+| `max_reservations_per_peer` | 每 Peer 预留上限 |
+| `max_reservations_per_ip` | 每来源 IP 预留上限 |
+| `max_circuits_per_peer` | 每 Peer 并发电路上限 |
+| `circuit_duration_seconds` | 单电路最长时长 |
+| `circuit_bytes` | 单方向每电路流量上限 |
+| `buffer_size` | 中继缓冲区大小 |
+| `max_streams` | 固定 ResourceManager 流上限 |
+| `max_connections` | 固定 ResourceManager 连接上限 |
+| `max_memory_bytes` | 固定 ResourceManager 内存上限 |
 
-## 4. First connection: license → session token
+超过预留或连接上限的请求被拒绝；超过 `circuit_bytes` 的流量被截断；达到
+`circuit_duration_seconds` 的电路被断开。反代部署时所有客户端共享回环代理
+IP，默认 `max_reservations_per_ip=8`，需要更多并发时应在严格 JSON 中显式
+调高。
 
-```
-client                relay                    licensing-service
-  │                     │                          │
-  │  POST /session      │                          │
-  │  {license,          │                          │
-  │   device_id}        │                          │
-  │────────────────────▶│  POST /projects/:id/     │
-  │                     │      verify_license      │
-  │                     │  Authorization: Bearer   │
-  │                     │    <relay/verify key>    │
-  │                     │  {license, device_id}    │
-  │                     │─────────────────────────▶│
-  │                     │  200 {valid:true,        │
-  │                     │   kind, subscription_id, │
-  │                     │   expires_at}            │
-  │                     │◀─────────────────────────│
-  │                     │                          │
-  │                     │  signs session token     │
-  │                     │  LOCALLY with its own    │
-  │                     │  key (sub, dev, iat,     │
-  │                     │  exp = now + 30d)        │
-  │  200 {valid:true,   │                          │
-  │   session_token,    │                          │
-  │   subscription_id,  │                          │
-  │   expires_at}       │                          │
-  │◀────────────────────│                          │
-```
+## 7. 管理端点
 
-The request body is JSON. `license` is the field clients send; the legacy
-spelling `token` is still accepted for one release cycle and is used when
-`license` is absent or blank. `device_id` is optional — when it is missing or
-blank the relay forwards no `device_id` to licensing-service.
+管理 HTTP 只绑定配置的回环地址，仅提供两个 GET 端点：
 
-Error responses of the relay's `/session` endpoint:
+- `GET /healthz`：返回 200 与 JSON
+  `{"status":"ok","peer_id":"<公开 PeerID>"}`。
+- `GET /metrics`：返回 200 纯文本指标，包含预留、转发连接、双向字节与
+  `cardmind_relay_limit_*` 上限。
 
-| HTTP | body `reason` | Meaning |
-|---|---|---|
-| 400 | `missing license` | no `license` (or legacy `token`) in the request; licensing-service is not called |
-| 401 | licensing-service's `reason` verbatim (`license is not valid` when it gives none), or `license revoked; renew your license` | license invalid, or the subscription is already on the relay's revocation blacklist |
-| 503 | `authentication service temporarily unavailable; retry later` | licensing-service unreachable, answered a non-2xx status, returned an unparseable body, or answered `valid: true` without `subscription_id` |
+其他 HTTP 方法（包括 `HEAD`、`POST`、`PUT`、`DELETE`、`OPTIONS`、`PATCH`）
+返回 405 且只声明 `Allow: GET`；其他路径返回 404。WebSocket 监听端口不能
+读取管理端点。管理口不应经 nginx 或公网暴露。
 
-The relay refuses to mint a session for a subscription already on its
-revocation blacklist — a revoked subscription cannot re-enter through
-issuance.
+## 8. 日志与存储
 
-In mock mode `/session` still requires a non-empty `license` (400 otherwise)
-and answers `{"valid": true, "session_token": "mock-session-token",
-"subscription_id": "mock-subscription", "expires_at": <now + 30 days>}` so
-local client development can exercise the flow without any licensing-service.
+服务日志只记录连接元数据，例如公开 PeerID、连接状态、持续时间与失败原因。
+日志不记录载荷、私钥、voucher 原文或用户内容。服务没有数据库、消息队列或
+内容落盘；唯一持久状态是身份文件、严格 JSON 配置与宿主机证书。
 
-The endpoint listens on `0.0.0.0:<session_endpoint_port>` (default port
-3341), including in enforced mode; it is not restricted to loopback. It serves
-plain HTTP, so deployments must restrict network access or terminate TLS in
-front of it. A license and its returned session token must not traverse an
-untrusted network in cleartext.
+## 9. 当前没有的端点
 
-Every licensing-service call carries `Authorization: Bearer
-<auth_service_api_key>` and uses a 10-second HTTP timeout. An HTTPS
-`auth_service_url` is verified against the webpki public root store — there is
-no option for a private CA, so an HTTPS licensing-service needs a publicly
-trusted certificate.
+当前 Go 服务**不存在** license 校验端点，也**不存在** session 交换端点；
+没有 licensing-service 对接、license 字段或会话令牌签发。只有静态
+`allowed_peers` 白名单。以后若加入 license 门控，必须是显式新功能并保持
+失败关闭，不能在现有严格 JSON 中偷偷接受未知字段。
 
-Renewal: there is no refresh endpoint anywhere — when a session nears
-expiry the client simply re-runs `POST /session` with its license, which is
-idempotent and equivalent. The license's device limit is enforced by
-licensing-service at this point: the forwarded `device_id` registers the
-device (re-registration of the same device is a no-op).
+## 10. 失败边界
 
-The client then uses the **session token** for all relay connections.
-
-## 5. Connecting to the relay
-
-```
-client: CONNECT wss://relay.example.com/relay
-        Authorization: Bearer <session-token>
-```
-
-Relay decision procedure (enforced mode):
-
-1. No token → **deny** `authentication required…`
-2. Token verifies as a session token against the relay's own signing key:
-   - `exp` passed → deny `session token expired; renew it via POST /session`
-   - `sub` in revocation blacklist → deny `subscription revoked…`
-   - otherwise **admit** — *no licensing-service call happens*
-3. Otherwise treated as a license presented directly (off the normal path —
-   the client should have exchanged it at `/session`); no `device_id` is
-   forwarded on this path, because the relay has no device identity at
-   connect time:
-   - `POST verify_license` → invalid → deny `token is not a valid relay
-     session`, or `license revoked; renew your license` when
-     licensing-service's reason is `revoked` (other reasons are not passed
-     through at connect time)
-   - valid + not expired + not revoked → **admit** (helps recovery; the
-     client should still fetch a session token to stop paying this round
-     trip on every connect)
-   - licensing-service unreachable → deny `authentication service
-     temporarily unavailable` (**fail closed**)
-
-Note step 2 is self-contained by construction: any token that verifies
-against the relay's private key was necessarily minted by this relay, so
-there is no project/kind confusion to check for.
-
-Denials carry a human-readable reason in the relay handshake close, surfaced
-to the user by the client (iroh exposes it as `auth_denied_reason`).
-
-## 6. Revocation sync
-
-```
-every auth.revocation_poll_secs (default 60s):
-  GET <auth_service_url>/projects/:id/revocations?since=<watermark>
-  → { "revoked_subscription_ids": ["…", "…"], "since": 0, "server_time": 1765500000 }
-```
-
-- licensing-service answers a **complete revocation snapshot** regardless
-  of `since` (the earlier incremental scheme had a same-second watermark
-  gap); applying it is an idempotent union into the relay's in-memory
-  blacklist, so a delayed or failed poll never loses a revocation.
-- An initial sync runs **before the first admission decision** at startup;
-  without it a freshly restarted relay would admit revoked licenses for a
-  whole poll interval. Its failure is non-fatal (fail-open only in the sense
-  that the relay still serves already-verified session holders while
-  licensing-service is down).
-- Sync failures are logged and retried next interval; the relay never wipes
-  or downgrades its list on errors.
-- Revocations are enforced at **connect time**. Sessions already established
-  are not torn down mid-connection in the MVP (documented limitation; the
-  window is bounded by client reconnect behavior).
-- Restart = empty list = re-fetch the complete snapshot. Nothing is
-  persisted. Session tokens are stateless and stay valid across relay
-  restarts as long as `session_signing_key` is unchanged; a restart only
-  empties the blacklist.
-
-## 7. What the relay logs
-
-```
-INFO relay connection admitted  peer=1a2b3c4d… mode=session
-INFO relay connection closed    peer=1a2b3c4d… duration_secs=371
-INFO relay connection denied    peer=1a2b3c4d… reason="session token expired…"
-```
-
-- endpoint ids redacted to 8 characters
-- `mode` is `session` (session token verified locally), `subscription`
-  (license verified through licensing-service at connect time) or `mock`
-- tokens **never** appear in logs at any level
-- byte counts exist only as aggregate metrics (iroh relay protocol counters),
-  not per connection — the relay deliberately keeps no per-user traffic log
-
-## 8. Error reasons (client-facing)
-
-| reason string prefix | meaning | client action |
-|---|---|---|
-| `authentication required` | no token presented | obtain session token first |
-| `session token expired` | 30-day session over | `POST /session` with the license |
-| `license expired` | license (presented directly) lapsed | renew |
-| `subscription revoked` | session valid but subscription revoked | renew / contact support |
-| `license revoked` | license (presented directly) revoked by operator | renew / contact support |
-| `token is not a valid relay session` | bad/expired token | re-login / re-run `POST /session` |
-| `authentication service temporarily unavailable` | relay can't reach licensing-service | retry later |
+- 配置缺失、未知字段、非法类型、非回环监听、非法 announce 或非法 PeerID：
+  启动失败，进程非零退出。
+- 身份文件缺失、权限错误、符号链接、内容损坏或非规范编码：启动失败。
+- 非白名单预留/拨号、未预留目标、目标不可达：请求被拒绝，不建立电路。
+- 中继停止或断开：已建立电路结束，客户端需要重新预留与连接。
+- 管理方法或路径不匹配：405 或 404，不泄露服务内部状态。

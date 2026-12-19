@@ -1,3 +1,6 @@
+> **历史文档，仅记录已结束的 Rust/iroh 阶段，不再适用。** 当前 Go 契约见
+> [`docs/protocol.md`](../protocol.md)，项目入口见 [`README.md`](../../README.md)。
+
 # Go 受限中继计划（p04）
 
 ## 1. 目标与边界
