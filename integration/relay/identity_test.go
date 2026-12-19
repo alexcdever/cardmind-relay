@@ -217,9 +217,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			keys: [][]byte{validKey},
 			setup: func(t *testing.T, dir string) string {
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, validKey, 0o644); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, validKey, 0o644)
 				return p
 			},
 		},
@@ -230,9 +228,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 				targetDir := t.TempDir()
 				_ = os.Chmod(targetDir, 0o700)
 				target := filepath.Join(targetDir, "target.key")
-				if err := os.WriteFile(target, validKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, target, validKey, 0o600)
 				p := filepath.Join(dir, "identity.key")
 				if err := os.Symlink(target, p); err != nil {
 					t.Fatal(err)
@@ -246,9 +242,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			setup: func(t *testing.T, dir string) string {
 				body := []byte("synthetic bad identity")
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, body, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, body, 0o600)
 				return p
 			},
 		},
@@ -257,9 +251,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 			keys: [][]byte{secpKey},
 			setup: func(t *testing.T, dir string) string {
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, secpKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, secpKey, 0o600)
 				return p
 			},
 		},
@@ -271,9 +263,7 @@ func TestIdentityServeRejectsUnsafeCredentials(t *testing.T) {
 					t.Fatal(err)
 				}
 				p := filepath.Join(dir, "identity.key")
-				if err := os.WriteFile(p, validKey, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeIdentityFileWithMode(t, p, validKey, 0o600)
 				return p
 			},
 		},

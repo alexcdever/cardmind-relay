@@ -41,6 +41,18 @@ func writeKeyFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	if err := os.WriteFile(path, data, mode); err != nil {
 		t.Fatal(err)
 	}
+	// os.WriteFile 的权限会被 umask 屏蔽，必须显式 chmod 才能得到调用方要求的权限，
+	// 否则「权限过宽」用例的前提在 umask 0077 下不成立。
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("chmod %s to %04o: %v", path, mode.Perm(), err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != mode.Perm() {
+		t.Fatalf("fixture wrote %s with mode %04o, want %04o", path, got, mode.Perm())
+	}
 }
 
 // TestWriteKeyFileSetsRequestedModeRegardlessOfUmask 锁死夹具契约：writeKeyFile 落盘的权限
