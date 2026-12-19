@@ -2,9 +2,9 @@
 
 本文随受限离线发布包分发，供 OpenClaw/运维在目标主机上执行。Go 服务已于
 **2026-12-18** 部署，release **`1a2d7ae`**，健康检查返回的公网 PeerID 为
-**`12D3KooW…BXmt9`**，状态 **active**。本文与仓库示例只使用占位域名
+**`12D3KooW…BXmt9`**，状态 **active**。本文与仓库内的配置模板只使用占位域名
 `relay.example.com`；发布包在打包时按 `--domain` 把真实域名渲染进包内
-`config/relay.example.json` 与 `BUILD_INFO`，不会把真实域名写进仓库文档或示例。
+`config/relay.example.json` 与 `BUILD_INFO`，不会把真实域名写进仓库内的配置模板或示例配置。
 
 ## 0. 当前状态与本文范围
 
@@ -32,8 +32,8 @@ bash scripts/package-release.sh --domain relay.example.com
 # out=$(bash scripts/package-release.sh --domain <生产域名> 2>/tmp/package-release.err)
 ```
 
-- 脚本为 Bash strict 模式；`--domain <fqdn>` 可选，默认 `relay.example.com`，只接受小写公网 DNS 语法，拒绝 IP 字面量、数字 TLD/数字主机、保留用途域（`localhost`/`local`/`test`/`invalid`/`arpa`/`internal`/`onion`/`alt`）、大写、空/非法标签、选项注入与路径穿越；不做外部 DNS 解析。
-- 脚本先执行 `go mod verify`，再用 `-mod=readonly` 与 `CGO_ENABLED=0 -trimpath` 交叉构建 linux/amd64 `cardmind-relay`、linux/amd64 `relay-probe`、darwin/arm64 `relay-probe`；构建使用当前 Git 提交，继承环境中的离线模块/构建缓存与 `GOTOOLCHAIN=local`，不修改 `go.mod`/`go.sum`（两者 SHA-256 记入 `BUILD_INFO` 并在构建前后比对）。
+- 脚本为 Bash strict 模式；`--domain <fqdn>` 可选，默认 `relay.example.com`，只接受小写公网 DNS 语法，拒绝 IP 字面量、全数字 TLD、保留用途域（`localhost`/`local`/`test`/`invalid`/`arpa`/`internal`/`onion`/`alt`）、大写、空/非法标签、选项注入与路径穿越；不做外部 DNS 解析。
+- 脚本先执行 `go mod verify`，再用 `-mod=readonly` 与 `CGO_ENABLED=0 -trimpath` 交叉构建 linux/amd64 `cardmind-relay`、linux/amd64 `relay-probe`、darwin/arm64 `relay-probe`；构建读取当前工作树，`REVISION` 只取当前 HEAD，脚本不检查未提交改动，打包前应确保工作区干净。脚本继承调用者的模块/构建缓存与 `GOTOOLCHAIN` 设置（离线打包时由调用者设为 `local`），不修改 `go.mod`/`go.sum`（两者 SHA-256 记入 `BUILD_INFO` 并在构建前后比对）。
 - 成功时用 `mktemp -d` 在 `/tmp` 创建唯一 0700 目录（不覆盖已有目录）；**stdout 只输出一行发布目录绝对路径**，进度写 stderr；任何失败都非零退出、清理半成品、stdout 不打印路径。
 - 发布包只显式选择以下载荷（目录 0700、文本 0600、二进制 0700），不含源码树、私钥、真实配置、票据、用户路径、调试产物或旧服务：
 

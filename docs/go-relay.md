@@ -7,9 +7,9 @@
 ## 生产状态
 
 - Go 服务已于 **2026-12-18** 部署，release **`1a2d7ae`**。
-- 仓库文档与示例模板只写占位域名 `relay.example.com`；发布包在打包时按
-  `--domain` 把真实域名渲染进包内 `config/relay.example.json` 与
-  `BUILD_INFO`，不把真实域名写进仓库。
+- 仓库内的配置模板只写占位域名 `relay.example.com`；README 与自托管指南的
+  生产状态另行列真实入口。发布包在打包时按 `--domain` 把真实域名渲染进包内
+  `config/relay.example.json` 与 `BUILD_INFO`，不把真实域名写进配置模板。
 - 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网 TLS 由宿主机 nginx 终止，只转发精确 `/` 的 WebSocket Upgrade 到
   `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`。
@@ -39,13 +39,13 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
 | 字段 | 说明 |
 |---|---|
 | `listen` | 必填，仅允许回环 WebSocket 多址，如 `/ip4/127.0.0.1/tcp/<port>/ws` 或 `/ip6/::1/tcp/<port>/ws` |
-| `announce` | 必填，仅允许公网形态 DNS + `/tcp/443/tls/ws`，如 `/dns/relay.example.com/tcp/443/tls/ws`；只做语法与保留域校验，不解析 DNS |
+| `announce` | 必填，仅允许公网形态 DNS（`/dns`、`/dns4`、`/dns6`）+ `/tcp/443/tls/ws`，如 `/dns/relay.example.com/tcp/443/tls/ws`；只做语法与保留域校验，不解析 DNS |
 | `key_file` | 必填，身份文件绝对规范路径 |
 | `management_listen` | 必填，仅允许回环 IP 的 `host:port`（端口 1–65535） |
 | `allowed_peers` | 必填，非空、无重复、合法的 libp2p PeerID 列表 |
 | `limits` | 可选严格对象，缺省使用低内存默认值；未知字段、非整数、越界或零值拒绝 |
 
-`announce` 拒绝 IP 字面量、数字末标签/数字主机与简写、尾点、单标签、空/非法
+`announce` 拒绝 IP 字面量、全数字 TLD、尾点、单标签、空/非法
 标签以及 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`（含 `.home.arpa`）/
 `.internal`/`.onion`/`.alt` 等保留域；保留 `.example` 作为测试占位。语法通过
 不代表域名已注册、可解析或公网可达。
