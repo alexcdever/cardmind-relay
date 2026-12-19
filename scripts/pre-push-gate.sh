@@ -15,7 +15,6 @@
 #   - 待检文件清单为空则跳过，不跑任何测试。
 #   - Go 必跑：gofmt -l .、go test -mod=readonly -count=1 -timeout=170s ./...、
 #     go vet ./...、go mod verify。
-#   - Rust 只在待检文件触及 Rust 源码/清单时才跑 cargo test --locked --all-features。
 #   - 工具链缺失一律显式失败并给出安装提示；不静默跳过，不降级成只跑一部分。
 #   - 每条命令硬超时 180 秒（timeout -s KILL 180）。
 #
@@ -78,7 +77,6 @@ require_tool() {
 hint_go='缺少 Go 工具链的 go。安装：到 https://go.dev/dl/ 下载安装包，或 brew install go；装好后确认 go version 可用，并把 go 所在目录加进 PATH。'
 hint_gofmt='缺少 gofmt（随 Go 工具链一起安装）。安装 Go：https://go.dev/dl/ 或 brew install go；装好后确认 gofmt 在 PATH 上。'
 hint_timeout='缺少 GNU coreutils 的 timeout（macOS 的 /bin/sh 没有内建 timeout）。安装：brew install coreutils；装好后确认 timeout -s KILL 180 true 可用。'
-hint_cargo='缺少 Rust 工具链的 cargo。安装：https://rustup.rs/ 或 brew install rustup；装好后确认 cargo --version 可用。'
 
 # ---------------------------------------------------------------- 单条命令执行
 
@@ -138,45 +136,17 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     continue
   fi
 
-  # ---- Rust 触及判据（比建议清单更严：任意深度的同名路径 + 任意 .rs 文件）
-  rust_touched=0
-  set -f
-  saved_ifs=$IFS
-  IFS='
-'
-  for f in $files; do
-    if [ -z "$f" ]; then
-      continue
-    fi
-    case "$f" in
-      src/* | */src/*) rust_touched=1 ;;
-      tests/* | */tests/*) rust_touched=1 ;;
-      benches/* | */benches/*) rust_touched=1 ;;
-      .cargo/* | */.cargo/*) rust_touched=1 ;;
-      Cargo.toml | */Cargo.toml) rust_touched=1 ;;
-      Cargo.lock | */Cargo.lock) rust_touched=1 ;;
-      build.rs | */build.rs) rust_touched=1 ;;
-      rust-toolchain | rust-toolchain.* | */rust-toolchain | */rust-toolchain.*) rust_touched=1 ;;
-      *.rs) rust_touched=1 ;;
-    esac
-  done
-  IFS=$saved_ifs
-  set +f
-
-  # ---- 工具链：Go 必查；Rust 只在触及 Rust 时才查
+  # ---- 工具链：Go 必查
   missing=0
   require_tool go "$hint_go"
   require_tool gofmt "$hint_gofmt"
   require_tool timeout "$hint_timeout"
-  if [ "$rust_touched" -eq 1 ]; then
-    require_tool cargo "$hint_cargo"
-  fi
   if [ "$missing" -ne 0 ]; then
     err '门禁中止：必需工具缺失。不静默跳过，也不降级成只跑一部分检查。'
     exit 1
   fi
 
-  log "待检文件 $(printf '%s\n' "$files" | wc -l | tr -d ' ') 个；rust_touched=$rust_touched"
+  log "待检文件 $(printf '%s\n' "$files" | wc -l | tr -d ' ') 个"
 
   # ---- Go：必跑
   if [ "$dry_run" -eq 1 ]; then
@@ -199,11 +169,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   run go test -mod=readonly -count=1 -timeout=170s ./...
   run go vet ./...
   run go mod verify
-
-  # ---- Rust：只在触及 Rust 源码/清单时才跑
-  if [ "$rust_touched" -eq 1 ]; then
-    run cargo test --locked --all-features
-  fi
 done
 
 if [ "$dry_run" -eq 1 ]; then

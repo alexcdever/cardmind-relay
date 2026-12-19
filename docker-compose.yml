@@ -1,21 +1,35 @@
-# Example deployment for a self-hosted relay with manual TLS certificates
-# (e.g. issued by certbot). Copy this file and config/relay.example.toml,
-# adjust paths, then: docker compose up -d
+# Self-hosted Go relay example.
+#
+# Host networking preserves the relay's loopback-only listeners:
+#   WebSocket   127.0.0.1:3341
+#   management  127.0.0.1:9092
+# The host nginx terminates public TLS and proxies exact "/" to
+# 127.0.0.1:3341. This file publishes no 80/443 or relay ports itself.
+#
+# Edit ./config/relay.example.json in place: it is not a secret, just replace
+# the placeholder announce domain and allowed PeerIDs, then run:
+#   docker compose up -d --build
+# If you need a private copy, change only the left side of the config bind
+# mount below and keep /etc/cardmind-relay-go/relay.json as the container path.
+#
+# The container runs as UID 10001. The config is not secret, but the mounted
+# file must be readable by that UID (for example chmod 0644 or chown 10001);
+# a host file mode of 0600 is not readable inside the container.
+# First run on a fresh named volume may leave the identity directory owned by
+# root; fix it once before `init`:
+#   docker compose run --rm --user 0 --entrypoint chown relay \
+#     -R 10001:10001 /var/lib/cardmind-relay-go
+
 services:
   relay:
     build: .
     restart: unless-stopped
-    ports:
-      - "80:80"        # captive portal probe / ACME http-01 if you use letsencrypt mode
-      - "443:443"      # HTTPS relay endpoint
-      - "7842:7842/udp" # QUIC address discovery
+    network_mode: host
     volumes:
-      # Relay configuration
-      - ./config/relay.example.toml:/etc/cardmind-relay/relay.toml:ro
-      # Certbot certificates (read-only). The relay reloads them from disk
-      # every 24h, so certbot renewals need no container restart.
-      - /etc/letsencrypt/live/relay.example.com:/etc/cardmind-relay/certs:ro
-    environment:
-      # Only needed for the official deployment with enforced auth:
-      # CARDMIND_SESSION_SIGNING_KEY: "change-me"
-      RUST_LOG: info
+      - ./config/relay.example.json:/etc/cardmind-relay-go/relay.json:ro
+      - relay-identity:/var/lib/cardmind-relay-go
+
+volumes:
+  # Keeps the Ed25519 identity across container recreation. The key file is
+  # created by `cardmind-relay init -key /var/lib/cardmind-relay-go/identity.key`.
+  relay-identity: {}

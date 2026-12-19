@@ -1,15 +1,20 @@
-# Go 分机验收工具与 WSS 反代等效实测（p04-probe）
+# Go 分机验收工具与 WSS 反代等效实测
 
-本文说明 `cmd/relay-probe` 的用途、两端分机执行顺序、命令、输出字段、退出码、失败边界，以及把旧纯 TCP `p04node` 改造成 WSS+relay-only 的改造清单。本轮对应 CardMind `docs/go-rewrite-plan.md` 的 `P0-4` 本地支撑；**不关闭** P0-4 第 6 项真实跨网/外部中继验证，也不修改 CardMind 代码与文档。
+本文说明 `cmd/relay-probe` 的用途、两端分机执行顺序、命令、输出字段、退出码、
+失败边界，以及 WSS+relay-only 的验收方法。生产 Go 服务自 **2026-12-18** 起
+运行，release **`1a2d7ae`**，健康检查 PeerID 为 **`30I1XzvV…CBxt5`**，状态
+**active**。
 
 ## 1. 目标与边界
 
-`relay-probe` 在仓库根用 Go 构建，以显式 WSS multiaddr 连接指定中继，两个独立进程（`listen` 与 `dial`）在无直连、无发现、无代理绕行的前提下，经 `/p2p-circuit` 受限中继连接完成一次双向不同长度随机合成数据交换、逐字节回显校验与确认，并输出可机读 JSON 与失败退出码。本轮另外验证标准 WSS 反代等效场景：本机独立 TLS 终止 + 只放行精确根路径 `/` 的 HTTP/1.1 Upgrade 代理。
+`relay-probe` 在仓库根用 Go 构建，以显式 WSS multiaddr 连接指定中继，两个独立进程（`listen` 与 `dial`）在无直连、无发现、无代理绕行的前提下，经 `/p2p-circuit` 受限中继连接完成一次双向不同长度随机合成数据交换、逐字节回显校验与确认，并输出可机读 JSON 与失败退出码。另外提供标准 WSS 反代等效场景：本机独立 TLS 终止 + 只放行精确根路径 `/` 的 HTTP/1.1 Upgrade 代理。
 
-- 仅本机回环与合成数据；占位域名只用 `relay.example.com`（不改写为任何真实生产域名）。
-- 本机 TLS 终止 + 精确 `/` Upgrade 代理只是**等效实测**，不是真实 nginx、不是真实双异网、不是生产部署或公网 WSS 443 可达性验证。
-- CardMind P0-4 外部跨网核验仍未开始；本工具的本地通过不替代外部项。
-- 不修改旧 Rust 实现与旧文档内容；不 push、不部署、不连接生产/外测/主机配置。
+- 本仓库自动化只覆盖本机回环与合成数据；生产域名与双异网验收按第 4 节在
+  两台真实不同网络主机上执行。
+- 本机 TLS 终止 + 精确 `/` Upgrade 代理是**等效实测**，不替代生产 nginx 的
+  `nginx -t`/reload 记录。
+- 生产服务当前 active；本工具用于分机复核与故障复现，不替代运维监控。
+- 不修改其他仓库、生产服务或主机配置；不 push、不部署。
 
 ## 2. 构建与身份
 
@@ -103,8 +108,8 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 
 ### 4.1 中继服务侧准备（只做一次）
 
-1. 生成或加载中继身份（与服务 `init` 相同格式；0600/0700，不覆盖）。
-2. 写严格 JSON 配置（示例占位域名与回环随机端口）：
+- 生成或加载中继身份（与服务 `init` 相同格式；0600/0700，不覆盖）。
+- 写严格 JSON 配置（示例占位域名与回环随机端口）：
 
 ```json
 {
@@ -116,8 +121,8 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 }
 ```
 
-3. 启动 `/tmp/cardmind-relay serve -config <临时严格配置>`，10 秒内访问 `http://127.0.0.1:<mgmt-port>/healthz` 应返回 200 且 `peer_id` 与配置中继 PeerID 一致；失败则停服排查。记录公开中继 PeerID `<R>`。反代后所有客户端共享代理 IP，默认 `max_reservations_per_ip=8`；正式反代部署需按需调高并在 `limits` 中显式评估。
-4. 记录服务 `/metrics` 基线：拨号前 `cardmind_relay_forwarded_connections_total` 与 `cardmind_relay_forwarded_bytes_total` 应为 0；A 预留后 `cardmind_relay_reservations_total/active` 增加，但转发计数仍为 0。
+- 启动 `/tmp/cardmind-relay serve -config <临时严格配置>`，10 秒内访问 `http://127.0.0.1:<mgmt-port>/healthz` 应返回 200 且 `peer_id` 与配置中继 PeerID 一致；失败则停服排查。记录公开中继 PeerID `<R>`。反代后所有客户端共享代理 IP，默认 `max_reservations_per_ip=8`；正式反代部署需按需调高并在 `limits` 中显式评估。
+- 记录服务 `/metrics` 基线：拨号前 `cardmind_relay_forwarded_connections_total` 与 `cardmind_relay_forwarded_bytes_total` 应为 0；A 预留后 `cardmind_relay_reservations_total/active` 增加，但转发计数仍为 0。
 
 ### 4.2 机器 A（监听端，先启动）
 
@@ -198,13 +203,13 @@ CardMind 现有 `p04node` 是 TCP-only、可直连、带 mDNS 的本地验收节
 9. **交换协议与退出语义**：保留有界帧与严格读完整再回复语义；双向随机合成载荷不同长度、逐字节回显与长度确认；A 仅在 B 确认校验成功后退出 0，B 完整校验后退出 0；截断、分歧回显、缺确认/Done、超时、中继断开均非零退出且不输出成功帧；失败时 `stream.Reset()`。
 10. **观测与测试改造**：旧 `tap.go` 包装 TCP 外层连接观测明文报文；改成 WSS+TLS 后外层线字节是 TLS 密文，无法再看到应用载荷明文标记，需删除或改为仅统计线字节/连接并依赖服务 `/metrics` 与日志/落盘扫描验证无载荷/私钥/voucher 泄漏；验收测试需把直连/mDNS/回退场景改为 relay-only 等效反代与本机回环场景，同时保留真实跨网作为独立外部项。
 
-## 9. 本地验证范围与未做外部核验
+## 9. 验证范围与边界
 
-- **已验证（本机）**：`go test` 真实独立服务进程 + 本机独立 TLS 终止精确 `/` Upgrade 反代 + 真实独立 `relay-probe listen/dial` 进程；真实 WebSocket+Noise `/p2p-circuit` 受限双向交换、JSON 字段、服务指标差分、无落盘/日志泄漏；拒绝路径（中继未启动/断开、未预留/错误目标、非白名单第三身份、错误 CA/SNI/证书、分歧回显/截断/确认超时、参数冲突不连接）；旧 Go 服务与旧 Rust 全量测试；结构判据（crapper < 10、dryer 无重复、mutator 0 存活 0 未覆盖）；独立 `/tmp` WSS 驱动。
+- **本机已验证**：`go test` 真实独立服务进程 + 本机独立 TLS 终止精确 `/` Upgrade 反代 + 真实独立 `relay-probe listen/dial` 进程；真实 WebSocket+Noise `/p2p-circuit` 受限双向交换、JSON 字段、服务指标差分、无落盘/日志泄漏；拒绝路径（中继停止/断开、未预留/错误目标、非白名单第三身份、错误 CA/SNI/证书、分歧回显/截断/确认超时、参数冲突不连接）；Go 全量测试；独立 `/tmp` WSS 驱动。
 - **测试网络边界**：自动化测试仅访问回环地址与临时端口；公网 DNS 形态只做参数语法/配置解析校验，参数用例在身份加载阶段即失败，不进入连接或 DNS resolver；全量 Go 测试在仅允许 localhost 出站的 sandbox 下复核通过。
-- **未做/不声称**：真实 nginx 或生产反代配置；真实双异网/跨 NAT/公网 DNS 与真实系统 CA 签发证书；真实公网 WSS 443 部署与可达性；长期运行与断网重连恢复；CardMind P0-4 第 6 项外部跨网验证仍未开始。所有域名仅为 `relay.example.com` 占位。
+- **生产与外部边界**：生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，PeerID **`30I1XzvV…CBxt5`**，状态 **active**；真实双异网、公网 DNS、系统 CA 与长期运行由运维按第 4 节复核并记录。本机等效结果不替代这些记录；本文所有域名仍为 `relay.example.com` 占位。
 
-## 10. 发布包与运维交接（p04-release）
+## 10. 发布包与运维交接
 
 - 受限离线发布包入口为仓库根 `scripts/package-release.sh`（默认占位域名 `relay.example.com`，可选 `--domain <fqdn>`）；包内包含本文件、探针二进制与运维交接文档；完整安装、nginx 增量、两机命令、指标判读与回滚步骤见 `docs/go-relay-deploy.md`。
-- 发布包只做脚本真实执行（占位域名）、模板静态断言、解包配置的本机同源服务/探针实测与本机等效反代测试；真实 nginx 未验证，本仓库未在真实 nginx 或生产主机上运行 `nginx -t`，真实双异网/公网部署未验证、未部署，外部核验仍未开始。`-ca` 仅本机测试用，生产使用系统 CA；两机只交换公开 PeerID。
+- 发布包执行脚本真实打包、模板静态断言、解包配置的本机同源服务/探针实测与本机等效反代测试；生产侧使用宿主机 nginx 终止 TLS，并按部署文档在两台真实不同网络主机上执行探针。`-ca` 仅本机测试用，生产使用系统 CA；两机只交换公开 PeerID。

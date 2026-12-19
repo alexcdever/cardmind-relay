@@ -1,37 +1,38 @@
-# cardmind-relay — multi-stage build
+# cardmind-relay — static Go build
 #
 # Build:  docker build -t cardmind-relay .
 # Run:    see docker-compose.yml or docs/self-host.md
+#
+# The relay only listens on host loopback. The host nginx terminates public
+# TLS and proxies exact "/" to 127.0.0.1:3341; the management endpoint stays
+# on 127.0.0.1:9092. No public ports are published by this image.
 
-# ---------------------------------------------------------------------------
-FROM rust:1.91-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 
-WORKDIR /build
+WORKDIR /src
 
-# Cache dependencies separately from source.
-COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
-    && cargo build --release --locked \
-    && rm -rf src
+COPY go.mod go.sum ./
+RUN go mod download
 
-COPY src ./src
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked \
-    && strip target/release/cardmind-relay || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux \
+    go build -mod=readonly -trimpath -ldflags="-s -w" \
+    -o /out/cardmind-relay ./cmd/cardmind-relay
 
-# ---------------------------------------------------------------------------
 FROM debian:bookworm-slim
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --no-create-home --shell /usr/sbin/nologin relay
+RUN groupadd --system --gid 10001 cardmind-relay \
+    && useradd --system --uid 10001 --gid cardmind-relay \
+         --home-dir /var/lib/cardmind-relay-go --no-create-home \
+         --shell /usr/sbin/nologin cardmind-relay \
+    && install -d -m 0700 -o cardmind-relay -g cardmind-relay /var/lib/cardmind-relay-go \
+    && install -d -m 0750 -o root -g cardmind-relay /etc/cardmind-relay-go
 
-COPY --from=builder /build/target/release/cardmind-relay /usr/local/bin/cardmind-relay
+COPY --from=builder /out/cardmind-relay /usr/local/bin/cardmind-relay
 
-USER relay
-EXPOSE 80 443 7842/udp 9090
+USER cardmind-relay
 
-# The relay stores nothing. Mount your config at /etc/cardmind-relay/relay.toml
-# and (manual TLS) your certificates read-only.
-ENTRYPOINT ["cardmind-relay"]
-CMD ["--config", "/etc/cardmind-relay/relay.toml"]
+# The strict JSON config and the identity key are mounted by the operator;
+# the image contains neither. The relay stores no content and no database.
+ENTRYPOINT ["/usr/local/bin/cardmind-relay"]
+CMD ["serve", "-config", "/etc/cardmind-relay-go/relay.json"]

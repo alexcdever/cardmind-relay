@@ -58,9 +58,10 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"shasum -a 256 -c SHA256SUMS",
 		"REVISION",
 		"BUILD_INFO",
+		"渲染进包内",
+		"不会把真实域名写进仓库",
 		"go.mod",
 		"go.sum",
-		"Cargo.lock",
 		"mktemp",
 		"/tmp",
 		"0700",
@@ -116,9 +117,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"Connection",
 		"Host",
 		"HTTP/1.1",
-		"/relay",
-		"3340",
-		"9091",
+		"exact `/`",
+		"保留原始 `/`",
 		"proxy_pass http://127.0.0.1:3341;",
 		"proxy_http_version 1.1;",
 		"access_log off",
@@ -153,36 +153,21 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"共享",
 		"默认",
 		"8",
-		"iroh",
 		"libp2p",
-		"不能承载",
-		"enforced",
-		"[auth]",
-		"auth_service_url",
-		"session_signing_key",
-		"auth_service_api_key",
-		"auth/session",
 		"匿名",
 		"任意公网转发",
 		"license",
 		"尚未实现",
 		"systemctl disable --now cardmind-relay-go.service",
 		"rm -f /etc/systemd/system/cardmind-relay-go.service",
-		"未在真实 nginx",
-		"未运行 `nginx -t`",
-		"未安装",
-		"未启动",
-		"未运行 Linux",
-		"未验证",
-		"未部署",
-		"外部核验",
-		"integration/probe/wss_proxy_test.go",
-		"TestWSSProxyListenReservationReadyAndTimeout",
-		"等效",
 		"957",
 		"320",
 		"24",
-		"License",
+		"2026-12-18",
+		"1a2d7ae",
+		"30I1XzvV",
+		"CBxt5",
+		"active",
 	})
 	for _, forbidden := range []string{
 		"/Users/",
@@ -196,8 +181,16 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"sudo install -d -m 0700 /var/lib/cardmind-relay-probe",
 		"部署完成",
 		"已部署",
+		"未部署",
+		"未验证",
+		"3340",
+		"9091",
+		"[auth]",
+		"session_signing_key",
+		legacyBuildTool(),
+		legacyProtocol(),
 	} {
-		if strings.Contains(doc, forbidden) {
+		if strings.Contains(strings.ToLower(doc), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/go-relay-deploy.md contains forbidden content %q", forbidden)
 		}
 	}
@@ -251,34 +244,34 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		t.Fatal("nginx templates no longer match documented behavior")
 	}
 
-	relayDoc := readRepoFile(t, "docs/go-relay.md")
-	requireDocSubstrings(t, "docs/go-relay.md", relayDoc, []string{
-		"docs/go-relay-deploy.md",
-		"scripts/package-release.sh",
-		"deploy/go/",
-		"未部署",
-		"双异网",
-		"未验证",
-	})
-	probeDoc := readRepoFile(t, "docs/go-relay-probe.md")
-	requireDocSubstrings(t, "docs/go-relay-probe.md", probeDoc, []string{
-		"docs/go-relay-deploy.md",
-		"scripts/package-release.sh",
-		"未在真实 nginx",
-		"未验证",
-	})
+	for _, rel := range []string{"docs/go-relay.md", "docs/go-relay-probe.md"} {
+		text := readRepoFile(t, rel)
+		requireDocSubstrings(t, rel, text, []string{
+			"docs/go-relay-deploy.md",
+			"scripts/package-release.sh",
+			"2026-12-18",
+			"1a2d7ae",
+			"30I1XzvV",
+			"CBxt5",
+			"active",
+		})
+	}
 	readme := readRepoFile(t, "README.md")
 	requireDocSubstrings(t, "README.md", readme, []string{
 		"scripts/package-release.sh",
 		"docs/go-relay-deploy.md",
 		"deploy/go/",
-		"未部署",
-		"未验证",
+		"relay.alexc.cn",
+		"2026-12-18",
+		"1a2d7ae",
+		"30I1XzvV",
+		"CBxt5",
+		"active",
 	})
-	if string(mustReadFile(t, filepath.Join(releaseDir, "docs", "go-relay.md"))) != relayDoc {
+	if string(mustReadFile(t, filepath.Join(releaseDir, "docs", "go-relay.md"))) != readRepoFile(t, "docs/go-relay.md") {
 		t.Fatal("packaged docs/go-relay.md differs from repo doc")
 	}
-	if string(mustReadFile(t, filepath.Join(releaseDir, "docs", "go-relay-probe.md"))) != probeDoc {
+	if string(mustReadFile(t, filepath.Join(releaseDir, "docs", "go-relay-probe.md"))) != readRepoFile(t, "docs/go-relay-probe.md") {
 		t.Fatal("packaged docs/go-relay-probe.md differs from repo doc")
 	}
 }

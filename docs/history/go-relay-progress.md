@@ -1,5 +1,10 @@
 # Go 受限中继进度台账（p04）
 
+> **Go 阶段历史过程稿（历史文档），不再适用。** 当前 Go 契约见
+> [`docs/protocol.md`](../protocol.md)，项目入口见 [`README.md`](../../README.md)。
+
+以下是历史进度原文：
+
 > 状态仅使用「未开始 / 进行中 / 已完成」。`p04-relay`、`p04-probe`、`p04-release` 与 `p04-id` 已完成（`p04-release` 仅本机脚本/模板/文档与本机同源实测，不是实际部署；含探针私钥目录属主命令修正；`p04-id` 仅本机真实 CLI/HTTP 复验与测试补充，生产 journal 只读核对因本机 SSH 不可达未完成，无代码修复、无新 release）。真实 nginx/`nginx -t`、真实 systemd 安装/启动、Linux 二进制运行、真实双异网与生产部署均未开始/未验证；P0-4 外部跨网项仍未开始。
 
 ## 部署后身份核验（p04-id）
@@ -137,7 +142,6 @@
   - `cargo test --locked --all-features` 43 项通过（30+5+3+5、无跳过；`f3full-rust-bgty7cpb.log`）；`cargo fmt --check` exit 0（`f3full-rustfmt-q2rjtled.log`）；`cargo clippy --locked --all-targets --all-features -- -D warnings` exit 0（`f3full-clippy-yg5g_i2h.log`）。
 - 独立黑盒：构建 `f3-build-6i0a2wn2.log`；`python3 /tmp/p04-lead.oBJofknR/lead-final-check.py /tmp/p04-relay-blackbox/cardmind-relay` PASS（含 `.onion`/`.alt`/`.localhost`/`.home.arpa` 主动非零拒绝、坏身份、HEAD 405、SIGTERM；`f3-leadfinal-ak0f2jd8.log`）；`lead-check.py` PASS（`f3-leadcheck-c9bl631h.log`）；`/tmp/p04-relay-blackbox` `BLACKBOX PASS ALL`（`f3-blackbox-qq1t4jrn.log`）。
 - 约束：不改写既有历史；只动原 scope；未改 CardMind、许可服务、旧 Rust/旧文档内容、主机配置、task.md 与 reviewer.md；未 push/部署/外测。
-
 
 ## 9. p04-probe（分机验收工具与 WSS 反代实测）
 
