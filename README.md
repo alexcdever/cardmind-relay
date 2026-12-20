@@ -161,7 +161,8 @@ sh scripts/pre-push-gate-selftest.sh
   白名单是双向判断，不基于来源 IP，也不受 nginx 代理 IP 影响。
 - **无匿名转发**：不存在匿名模式或通配放行；非白名单 Peer 的预留与电路请求被拒绝。
 - **不存储内容**：中继只转发 Noise 密文流，没有数据库、消息队列或内容落盘；
-  进程日志只记录连接元数据。
+  当前没有连接级日志，正常运行时只向 stdout 打印一行 `peer_id=`，启动失败时
+  stderr 输出诊断。
 - **尚未实现 license 门控**：当前没有 license 校验、licensing-service 对接或
   session 交换端点，只有静态 PeerID 白名单。不要把 license 字段写进严格 JSON
   配置，未知字段会导致启动失败。

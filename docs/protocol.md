@@ -37,7 +37,8 @@ cardmind-relay 是 CardMind 端到端加密同步的**受限 libp2p Circuit Rela
 客户端向中继发起 Circuit Relay v2 预留。中继在允许预留时返回 voucher：
 
 - voucher 由中继身份签名，绑定 Relay PeerID、预留 PeerID 与到期时间；
-- voucher 中的限额与配置的 `circuit_duration_seconds`、`circuit_bytes` 一致；
+- 预留响应另带限额，与配置的 `circuit_duration_seconds`、`circuit_bytes`
+  一致；
 - 成功预留后，中继在公告地址后附加 `/p2p/<relay PeerID>`，例如
   `/dns/relay.example.com/tcp/443/tls/ws/p2p/<R>`；
 - 预留有 TTL，过期或释放后需要重新预留。
@@ -68,7 +69,7 @@ libp2p ResourceManager 与 Circuit Relay v2 资源控制：
 | `max_reservations` | 全局预留上限 |
 | `max_reservations_per_peer` | 每 Peer 预留上限 |
 | `max_reservations_per_ip` | 每来源 IP 预留上限 |
-| `max_circuits_per_peer` | 每 Peer 并发电路上限 |
+| `max_circuits_per_peer` | 当前映射为 Circuit Relay v2 的全局并发电路上限；键名和指标沿用 per_peer，不是每 Peer 独立配额 |
 | `circuit_duration_seconds` | 单电路最长时长 |
 | `circuit_bytes` | 单方向每电路流量上限 |
 | `buffer_size` | 中继缓冲区大小 |
@@ -96,9 +97,10 @@ IP，默认 `max_reservations_per_ip=8`，需要更多并发时应在严格 JSON
 
 ## 8. 日志与存储
 
-服务日志只记录连接元数据，例如公开 PeerID、连接状态、持续时间与失败原因。
-日志不记录载荷、私钥、voucher 原文或用户内容。服务没有数据库、消息队列或
-内容落盘；唯一持久状态是身份文件、严格 JSON 配置与宿主机证书。
+当前版本没有连接级日志：正常启动只向 stdout 输出一行 `peer_id=<公开 PeerID>`，
+启动失败时 stderr 输出诊断；不记录载荷、私钥、voucher 原文或用户内容。服务
+没有数据库、消息队列或内容落盘；唯一持久状态是身份文件、严格 JSON 配置与
+宿主机证书。
 
 ## 9. 当前没有的端点
 

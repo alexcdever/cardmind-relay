@@ -29,6 +29,9 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
   收到 `SIGTERM`/`SIGINT` 后关闭服务并释放端口。
 - `go.mod` 声明的 Go 版本为 `1.26.0`。`init`/`serve` 成功退出 0；参数/用法
   错误退出 2；身份、配置或服务启动失败退出 1。
+- 服务读取身份文件时要求它是大小不超过 4096 字节的普通 Ed25519 文件、权限
+  恰好 0600，父目录是非符号链接的真实目录且不允许组/其他权限；不满足则失败
+  关闭。
 
 ## 严格 JSON 配置
 
@@ -60,7 +63,7 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
 | `max_reservations` | 16 | 1–4096 | 总预留；`cardmind_relay_limit_reservations` |
 | `max_reservations_per_peer` | 1 | 1–64 | 每 Peer 预留数；由 Circuit Relay v2 限制 |
 | `max_reservations_per_ip` | 8 | 1–4096 | 每来源 IP 预留数；由 Circuit Relay v2 限制 |
-| `max_circuits_per_peer` | 2 | 1–256 | 每 Peer 电路数；`cardmind_relay_limit_circuits_per_peer` |
+| `max_circuits_per_peer` | 2 | 1–256 | 当前映射为 Circuit Relay v2 的全局 `MaxCircuits`；键名和指标仍为 per_peer，实际不是每 Peer 独立配额；`cardmind_relay_limit_circuits_per_peer` |
 | `circuit_duration_seconds` | 300 | 1–86400 | 单电路最长时长；`cardmind_relay_limit_circuit_duration_seconds` |
 | `circuit_bytes` | 1048576（1 MiB） | 1–1073741824（1 GiB） | 单方向每电路流量；`cardmind_relay_limit_circuit_bytes` |
 | `buffer_size` | 2048 | 512–65536 | 中继缓冲区；`cardmind_relay_limit_buffer_size` |
@@ -104,6 +107,9 @@ WebSocket 监听端口不能读取管理端点。
 - 显式安装的 `ConnectionGater` 拒绝 `InterceptPeerDial`、`InterceptAddrDial`
   与出站 `InterceptSecured`；入站连接放行。测试确认中继不能主动拨号连向
   监听目标，只能在既有入站连接上转发。
+- 当前服务程序没有连接级日志：正常启动只向 stdout 打印 `peer_id=<公开 PeerID>`，
+  启动或配置失败只向 stderr 输出诊断；不记录连接元数据、载荷、私钥或 voucher
+  原文。
 - 预留公告仅来自配置的 `announce`，回包只包含
   `<announce>/p2p/<relay PeerID>`，不泄露回环或 IP 地址。
 - 预留 voucher 由中继身份签名，包含 Relay PeerID、预留 PeerID 与到期时间；
@@ -134,7 +140,8 @@ host 验证以下行为：
 - 方向性转发字节已验证：两方向指标分别增量、合计等于两方向之和、数据阶段
   预留与其他非字节指标不变。
 - 资源上限已验证：缺省与自定义 `limits` 由服务配置执行，超额预留、超过
-  `max_circuits_per_peer` 的并发、超过 `circuit_bytes` 的流量与达到
+  全局 `MaxCircuits`（配置键 `max_circuits_per_peer`）的并发、超过
+  `circuit_bytes` 的流量与达到
   `circuit_duration_seconds` 的电路均按预期拒绝或断开，之后可恢复。
 - 测试不抓取中继套接字线字节、不读取中继进程内存、不做内核/磁盘取证；
   “中继不持有明文内容”的结论来自端到端 Noise 加密与受限转发行为。

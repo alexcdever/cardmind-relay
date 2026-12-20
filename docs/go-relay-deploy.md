@@ -315,6 +315,8 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 ## 5. 反代共享 IP 与 limits 运维注意
 
 - 默认 `max_reservations_per_ip=8`（默认总 `max_reservations=16`）。经 nginx 反向代理后所有客户端来源 IP 都是回环 `127.0.0.1`，这些客户端共享同一个 IP 配额，默认最多只能有 8 个预留，不是按真实客户端 IP 分别计数。
+- `max_circuits_per_peer` 当前实际映射为 Circuit Relay v2 的全局
+  `MaxCircuits`，不是每 Peer 独立配额；调整时按全局并发电路数评估。
 - 需要更多并发测试客户端时，在 `/etc/cardmind-relay-go/relay.json` 中显式加入严格 JSON `limits`（所有字段为范围内的整数，未知/零值会被拒绝），例如同时提高每 IP 与总预留上限，然后重启服务：
 
 ```json

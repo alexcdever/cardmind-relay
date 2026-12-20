@@ -162,8 +162,9 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 
 单元以非 root 用户运行，`ExecStart` 为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
-资源预算为 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=96M`。升级时把新
-二进制放进新的 `releases/<REV>/`，切换 `current` 符号链接后重启。
+资源预算为 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、
+`MemoryMax=96M`。升级时把新二进制放进新的 `releases/<REV>/`，切换 `current`
+符号链接后重启。
 
 ### 3.6 本机检查
 
@@ -244,8 +245,8 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 ## 6. 运维与升级
 
-- **日志**：`journalctl -u cardmind-relay-go.service -f`；只记录连接元数据，
-  不记录 token、载荷或私钥。
+- **日志**：`journalctl -u cardmind-relay-go.service -f`；当前版本没有连接级日志，
+  正常启动只写 `peer_id=<R>`，启动失败时写诊断；不记录 token、载荷或私钥。
 - **指标**：`curl -fsS http://127.0.0.1:9092/metrics`；关注预留、转发连接、
   双向字节与 `cardmind_relay_limit_*` 上限。
 - **存储**：服务不存储消息、票据或数据库；唯一持久状态是身份文件和配置。
