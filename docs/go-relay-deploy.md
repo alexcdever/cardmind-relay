@@ -302,7 +302,7 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 - 正式执行时把 `relay.example.com` 换成发布包 `--domain` 渲染并与证书一致的真实域名；只接受显式 TLS+WS multiaddr，不传测试 CA，`-timeout` 范围 1s–300s；`dial` 可选 `-bytes`（默认 4096，范围 64–131072）。
 - 两端都必须退出 0；任何 TLS/证书/SNI、中继未启动、未预留、错误目标、非白名单、回显不一致、截断、超时或断线均为非零（运行/验证失败退出 1；参数/用法错误退出 2）。不要因进程启动或只看到 ready 就判成功；必须等待两端退出并同时检查退出码、stdout JSON 与服务指标。
 - A 的 ready 行预期字段：`event":"ready"`、`role":"listen"`、`peer":"<A>"`、`relay":"<R>"`、`voucher_verified:true`、`announce_addrs` 为唯一一条 `/dns/relay.example.com/tcp/443/tls/ws/p2p/<R>`（不含回环/IP 地址）、`limit_bytes` 与 `limit_duration_seconds` 非零。
-- 两端 result 行预期字段：`event":"result"`、`path":"/p2p-circuit"`、`limited:true`、`transport":"p2p-circuit"`、`security":"/noise"`、`listen_addrs:[]`、`verified:true`；原始 `connstate_transport` 与 `connstate_security` 语义：`listen` 为 `tcp` 与 `/noise`，`dial` 为 `p2p-circuit` 与空字符串 `""`（字段保留）；`sent_bytes`/`received_bytes`/`echoed_bytes` 均非零且 A 的载荷长度 = B 的载荷长度 + 137 字节，双方逐字节校验一致。stdout/stderr 不应出现载荷内容、私钥或 voucher 原文。
+- 两端 result 行预期字段：`event":"result"`、`path":"/p2p-circuit"`、`limited:true`、`transport":"p2p-circuit"`、`security":"/noise"`、`listen_addrs:[]`、`verified:true`；原始 `connstate_transport` 与 `connstate_security` 取实际流连接的值：`listen` 的 transport 为 `tcp` 或 `p2p-circuit`、security 为 `/noise`，`dial` 的 transport 为 `p2p-circuit`、security 为空字符串 `""` 或 `/noise`（字段保留）；`sent_bytes`/`received_bytes`/`echoed_bytes` 均非零且 A 的载荷长度 = B 的载荷长度 + 137 字节，双方逐字节校验一致。stdout/stderr 不应出现载荷内容、私钥或 voucher 原文。
 
 ### 4.4 指标判读（预留与真实转发区分）
 
