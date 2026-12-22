@@ -3,8 +3,9 @@
 本文随受限离线发布包分发，供 OpenClaw/运维在目标主机上执行。Go 服务已于
 **2026-12-18** 部署，release **`1a2d7ae`**，健康检查返回的公网 PeerID 为
 **`12D3KooW…BXmt9`**，状态 **active**。本文与仓库内的配置模板只使用占位域名
-`relay.example.com`；发布包在打包时按 `--domain` 把真实域名渲染进包内
-`config/relay.example.json` 与 `BUILD_INFO`，不会把真实域名写进仓库内的配置模板或示例配置。
+`REPLACE_WITH_PUBLIC_DOMAIN`（打包默认渲染为 `relay.example.com`）；发布包在
+打包时按 `--domain` 把真实域名渲染进包内 `config/relay.example.json` 与
+`BUILD_INFO`，不会把真实域名写进仓库内的配置模板或示例配置。
 
 ## 0. 当前状态与本文范围
 
