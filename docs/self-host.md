@@ -106,6 +106,35 @@ PeerID 数组；源码构建流程还要把 `REPLACE_WITH_PUBLIC_DOMAIN` 换成�
 
 配置是严格 JSON：拒绝重复键、未知字段、非法类型、尾随数据、非回环监听和
 非法 PeerID。任一字段不合法都会失败关闭，进程非零退出；不会回退到匿名模式。
+`relay.json` 不包含任何 license 字段；session 配置只来自环境变量，未知 JSON
+字段仍会被拒绝。
+
+### 3.3.1 license session 环境变量（可选）
+
+要启用 license 门控，在 `/etc/cardmind-relay-go/license.env` 写入（文件权限
+0600 或 0640，属主 root、组 `cardmind-relay`，不得进入仓库）：
+
+```bash
+sudo install -m 0640 -o root -g cardmind-relay /dev/null \
+  /etc/cardmind-relay-go/license.env
+sudoedit /etc/cardmind-relay-go/license.env
+```
+
+```ini
+RELAY_LICENSE_VERIFY_KEY=<licensing verify key>
+RELAY_SESSION_SIGNING_KEY=<at least 32 raw bytes>
+RELAY_LICENSE_URL=http://127.0.0.1:8930
+RELAY_PROJECT_ID=cardmind
+```
+
+- `RELAY_LICENSE_VERIFY_KEY` 与 `RELAY_SESSION_SIGNING_KEY` 必须同时配置；
+  只配一半、签名密钥少于 32 原始字节、URL/项目 ID 非法都会启动失败非零退出。
+- 两个必填项都缺失时门控禁用，只保留静态 `allowed_peers`，`POST /session`
+  返回 503。空文件即可保持禁用。
+- `RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，
+  `RELAY_PROJECT_ID` 默认 `cardmind`。
+- token 是 24h HS256 JWT，客户端用 `POST /session` 换取后，必须在
+  `/cardmind/relay-auth/1.0.0` stream 上绑定到自己的 PeerID 才能 reserve。
 
 ### 3.4 证书与 nginx
 
@@ -138,8 +167,9 @@ sudo install -m 0644 "$RELEASE/deploy/nginx/cardmind-relay-go-server.conf" \
 include /etc/nginx/snippets/cardmind-relay-go-server.conf;
 ```
 
-两份模板只代理精确 `/` 的 WebSocket Upgrade 到 `127.0.0.1:3341`，不代理
-`/healthz` 或 `/metrics`。源码构建流程把上面的
+两份模板只代理精确 `/` 的 WebSocket Upgrade 到 `127.0.0.1:3341`，并额外把
+精确 `/session` 反代到 `127.0.0.1:9092`；不代理 `/healthz`、`/metrics` 或
+`/session/`。源码构建流程把上面的
 `$RELEASE/deploy/nginx/` 换成仓库的 `deploy/go/nginx/`。
 
 ```bash
@@ -162,6 +192,8 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 
 单元以非 root 用户运行，`ExecStart` 为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
+并通过 `EnvironmentFile=/etc/cardmind-relay-go/license.env` 读取 session
+环境变量；
 资源预算为 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、
 `MemoryMax=96M`。升级时把新二进制放进新的 `releases/<REV>/`，切换 `current`
 符号链接后重启。
@@ -171,6 +203,8 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 ```bash
 curl -fsS http://127.0.0.1:9092/healthz
 curl -fsS http://127.0.0.1:9092/metrics
+# 启用门控后，本机验证失败关闭（缺少 license 的请求应为 400）：
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:9092/session
 sudo ss -ltnp | grep -E ':(3341|9092)\b'
 ```
 
@@ -246,7 +280,8 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 ## 6. 运维与升级
 
 - **日志**：`journalctl -u cardmind-relay-go.service -f`；当前版本没有连接级日志，
-  正常启动只写 `peer_id=<R>`，启动失败时写诊断；不记录 token、载荷或私钥。
+  正常启动只写 `peer_id=<R>`，启动失败时写诊断；不记录 license、token、
+  verify key、签名密钥、载荷或私钥。
 - **指标**：`curl -fsS http://127.0.0.1:9092/metrics`；关注预留、转发连接、
   双向字节与 `cardmind_relay_limit_*` 上限。
 - **存储**：服务不存储消息、票据或数据库；唯一持久状态是身份文件和配置。
@@ -260,8 +295,13 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 - 只有 `allowed_peers` 中的 PeerID 能预留、作为源或目标拨号；不存在匿名模式
   或任意公网转发。
+- 启用 license 门控后，静态白名单或未过期 session 绑定二者满足其一才放行；
+  普通 Peer 必须先用有效 license 换 token，再通过认证流把 token 绑定到真实
+  PeerID。新 `/session` 在 licensing-service 不可达时失败关闭。
 - 服务只监听回环，公网入口必须由 nginx 终止 TLS 并只转发精确 `/`。
+- nginx 额外只反代精确 `/session` 到 `127.0.0.1:9092`，`/healthz` 与
+  `/metrics` 不暴露。
 - 中继不存储内容、不读取 Noise 密文，也不主动拨号到公网。
-- 当前尚未实现 license 门控或 licensing-service 对接；不要写入不存在的
-  license 字段。
+- 不要往 `relay.json` 写入 license 字段；session 配置只放
+  `/etc/cardmind-relay-go/license.env`。
 - `relay-probe` 只用于验收，不提供跳过 TLS 校验的开关；生产使用系统 CA。

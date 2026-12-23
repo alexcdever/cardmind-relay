@@ -182,7 +182,11 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 		"无匿名",
 		"不存储",
 		"license",
-		"尚未实现",
+		"/session",
+		"RELAY_LICENSE_VERIFY_KEY",
+		"RELAY_SESSION_SIGNING_KEY",
+		"24h",
+		"/cardmind/relay-auth/1.0.0",
 		"systemd",
 		"nginx",
 		"精确 `/`",
@@ -199,7 +203,7 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 	})
 	lower := strings.ToLower(readme)
 	for _, forbidden := range []string{
-		"尚未部署", "未部署", "未验证", "post /session", legacyBuildTool() + " install",
+		"尚未部署", "未部署", "未验证", legacyBuildTool() + " install",
 		legacyProtocol() + "-relay", "relay.toml", "[auth]", legacyBuildTool() + ".lock", "toml",
 	} {
 		if strings.Contains(lower, strings.ToLower(forbidden)) {
@@ -292,11 +296,15 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		"GET /metrics",
 		"license",
 		"session",
-		"不存在",
+		"RELAY_LICENSE_VERIFY_KEY",
+		"RELAY_SESSION_SIGNING_KEY",
+		"/cardmind/relay-auth/1.0.0",
+		"24h",
+		"失败关闭",
 	})
 	for _, forbidden := range []string{
 		legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091",
-		"session_signing_key", "auth_service_url", "未部署", "未验证",
+		"auth_service_url", "未部署", "未验证",
 	} {
 		if strings.Contains(strings.ToLower(protocol), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/protocol.md contains obsolete content %q", forbidden)
@@ -416,7 +424,7 @@ func TestPrePushGateAndSelftestAreGoOnly(t *testing.T) {
 
 func TestSystemdUnitHasCurrentGoDeploymentNotes(t *testing.T) {
 	unit := readRepoFile(t, "deploy/go/systemd/cardmind-relay-go.service")
-	for _, want := range []string{"957", "320", "24", "ExecStart", "ReadOnlyPaths"} {
+	for _, want := range []string{"957", "320", "24", "ExecStart", "ReadOnlyPaths", "EnvironmentFile=/etc/cardmind-relay-go/license.env"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("systemd unit missing %q", want)
 		}

@@ -20,6 +20,7 @@ User=cardmind-relay
 Group=cardmind-relay
 WorkingDirectory=/
 ExecStart=/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json
+EnvironmentFile=/etc/cardmind-relay-go/license.env
 Environment=GOMEMLIMIT=48MiB
 Environment=GOMAXPROCS=1
 LimitCORE=0

@@ -398,6 +398,9 @@ func TestSystemdUnitTemplateStatic(t *testing.T) {
 	if execStart := requireSingleUnitValue(t, unit, "ExecStart"); execStart != wantExec {
 		t.Fatalf("ExecStart = %q, want %q", execStart, wantExec)
 	}
+	if envFile := requireSingleUnitValue(t, unit, "EnvironmentFile"); envFile != "/etc/cardmind-relay-go/license.env" {
+		t.Fatalf("EnvironmentFile = %q", envFile)
+	}
 	envValues := findUnitValue(t, unit, "Environment")
 	envJoined := strings.Join(envValues, "\n")
 	if !strings.Contains(envJoined, "GOMEMLIMIT=48MiB") {

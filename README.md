@@ -3,14 +3,15 @@
 CardMind 的受限 libp2p 中继：用 Go 实现的 Circuit Relay v2 服务，为 CardMind
 端到端加密同步转发密文。传输层是 WebSocket，安全层是 libp2p Noise，客户端经
 `/p2p-circuit` 建立受限电路。中继不终止内容加密、不存储消息、不提供匿名转发，
-只服务 `allowed_peers` 中显式列出的 PeerID。
+只服务静态 `allowed_peers` 或持有有效 license session 绑定的 PeerID。
 
 ## 生产状态
 
 - Go 服务已于 **2026-12-18** 部署在 **`relay.alexc.cn`**，release **`1a2d7ae`**。
 - 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网入口由宿主机 nginx 终止 TLS 并只转发精确 `/` 的 WebSocket Upgrade 到
-  `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`，不经 nginx 暴露。
+  `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`，nginx 另外只把精确
+  `/session` 反代到该端口，`/healthz` 与 `/metrics` 不经 nginx 暴露。
 
 ## 架构
 
@@ -94,21 +95,24 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 
 单元以非 root 用户 `cardmind-relay` 运行，`ExecStart` 精确为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
+并通过 `EnvironmentFile=/etc/cardmind-relay-go/license.env` 读取 session
+环境变量，
 并用 `GOMEMLIMIT=48MiB`、`GOMAXPROCS=1`、`MemoryHigh=64M`、`MemoryMax=96M`
 把低内存主机上的占用限制在预算内。完整安装、升级、回滚与白名单撤销步骤见
 [`docs/go-relay-deploy.md`](docs/go-relay-deploy.md)。
 
 ## nginx
 
-nginx 只做一件事：对精确 `/` 的 HTTP/1.1 WebSocket Upgrade 反向代理到
-`127.0.0.1:3341`，保留原始路径，不代理管理端点。仓库模板：
+nginx 对精确 `/` 的 HTTP/1.1 WebSocket Upgrade 反向代理到
+`127.0.0.1:3341`，保留原始路径；另外只对精确 `/session` 反向代理到
+`127.0.0.1:9092`，不暴露 `/healthz` 或 `/metrics`。仓库模板：
 
 - `deploy/go/nginx/cardmind-relay-go-map.conf`（`http { }` 作用域的 map）
 - `deploy/go/nginx/cardmind-relay-go-server.conf`（现有 TLS 443 server 内的 include）
 
 修改现有 server 前先备份 `/etc/nginx`，先 `nginx -t` 通过再 reload。
 `/healthz` 与 `/metrics` 只在服务器本地通过 `127.0.0.1:9092` 访问，不能经
-nginx 暴露。
+nginx 暴露；公网唯一的管理入口是精确 `/session`。
 
 ## relay-probe 分机验收
 
@@ -159,15 +163,21 @@ sh scripts/pre-push-gate-selftest.sh
 
 - **PeerID 白名单**：只有 `allowed_peers` 中的 PeerID 能预留、作为源或目标拨号；
   白名单是双向判断，不基于来源 IP，也不受 nginx 代理 IP 影响。
+- **license session**：启用后，普通 Peer 用有效 license 调用
+  `POST /session` 换取 24h HS256 token，再在 `/cardmind/relay-auth/1.0.0`
+  stream 上绑定真实 PeerID；静态白名单或未过期绑定满足其一即放行，
+  reserve/connect 的源和目标都必须满足。
 - **无匿名转发**：不存在匿名模式或通配放行；非白名单 Peer 的预留与电路请求被拒绝。
 - **不存储内容**：中继只转发 Noise 密文流，没有数据库、消息队列或内容落盘；
   当前没有连接级日志，正常运行时只向 stdout 打印一行 `peer_id=`，启动失败时
   stderr 输出诊断。
-- **尚未实现 license 门控**：当前没有 license 校验、licensing-service 对接或
-  session 交换端点，只有静态 PeerID 白名单。不要把 license 字段写进严格 JSON
-  配置，未知字段会导致启动失败。
+- **失败关闭**：licensing-service 不可达或响应异常时新 `/session` 返回 503，
+  不签发 token；已有未过期绑定仍可用。session 配置只来自
+  `RELAY_LICENSE_VERIFY_KEY`、`RELAY_SESSION_SIGNING_KEY`（≥32 字节）、
+  `RELAY_LICENSE_URL`、`RELAY_PROJECT_ID` 环境变量；全部缺失时门控禁用并只
+  保留静态白名单。不要把 license 字段写进严格 JSON 配置。
 - **管理口只回环**：`GET /healthz`、`GET /metrics` 仅绑定 `127.0.0.1:9092`，
-  其他方法返回 405，其他路径返回 404。
+  其他方法返回 405；`POST /session` 也只在管理口，其他路径返回 404。
 
 ## 历史文档
 
