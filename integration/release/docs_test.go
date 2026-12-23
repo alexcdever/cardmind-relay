@@ -163,6 +163,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"24h",
 		"/cardmind/relay-auth/1.0.0",
 		"EnvironmentFile",
+		"必须创建",
+		"空文件",
 		"location = /session",
 		"失败关闭",
 		"systemctl disable --now cardmind-relay-go.service",
@@ -193,6 +195,9 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"3340",
 		"9091",
 		"[auth]",
+		"session_signing_key =",
+		`"session_signing_key"`,
+		"auth_service_url",
 		legacyBuildTool(),
 		legacyProtocol(),
 	} {

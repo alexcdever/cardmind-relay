@@ -205,6 +205,7 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 	for _, forbidden := range []string{
 		"尚未部署", "未部署", "未验证", legacyBuildTool() + " install",
 		legacyProtocol() + "-relay", "relay.toml", "[auth]", legacyBuildTool() + ".lock", "toml",
+		"session_signing_key =", `"session_signing_key"`, "auth_service_url",
 	} {
 		if strings.Contains(lower, strings.ToLower(forbidden)) {
 			t.Fatalf("README.md contains obsolete claim %q", forbidden)
@@ -257,10 +258,14 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		"UID 10001",
 		"chmod 0644",
 		"chown 10001",
+		"必须创建",
+		"license.env",
+		"空文件",
 	})
 	for _, forbidden := range []string{
 		legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091", "未部署", "未验证",
 		"./data", "REV=1a2d7ae", "sudo install -m 0755 /tmp/cardmind-relay ",
+		"session_signing_key =", `"session_signing_key"`, "auth_service_url",
 	} {
 		if strings.Contains(strings.ToLower(selfHost), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/self-host.md contains obsolete content %q", forbidden)
@@ -305,6 +310,7 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 	for _, forbidden := range []string{
 		legacyBuildTool(), legacyProtocol(), "toml", "3340", "9091",
 		"auth_service_url", "未部署", "未验证",
+		"session_signing_key =", `"session_signing_key"`,
 	} {
 		if strings.Contains(strings.ToLower(protocol), strings.ToLower(forbidden)) {
 			t.Fatalf("docs/protocol.md contains obsolete content %q", forbidden)
@@ -362,6 +368,7 @@ func TestGoOpsDocsRecordProductionDeployment(t *testing.T) {
 		for _, forbidden := range []string{
 			"未部署", "未验证", legacyBuildTool(), legacyProtocol(), "3340", "9091", "[auth]",
 			"legacy rust", legacyBuildTool() + ".lock",
+			"session_signing_key =", `"session_signing_key"`, "auth_service_url",
 		} {
 			if strings.Contains(lower, strings.ToLower(forbidden)) {
 				t.Fatalf("%s contains obsolete state text %q", rel, forbidden)

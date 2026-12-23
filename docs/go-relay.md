@@ -158,7 +158,8 @@ URL 或项目 ID 非法都会让进程在启动时非零退出。启用时：
   `max_connections`、`max_memory_bytes` 通过固定 libp2p ResourceManager
   设置系统、瞬态、服务、中继服务与每 Peer 资源范围。
 - 服务不配置发现、bootstrap 或任何公网拨号；仅回环监听，中继转发连接目标须
-  为白名单内且已预留的 Peer。
+  为静态白名单内或持有有效未过期 session 绑定、且已预留的 Peer。session 是
+  默认授权路径，静态白名单是测试/自用豁免。
 
 ## 可验证边界
 

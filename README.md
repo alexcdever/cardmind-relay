@@ -88,6 +88,9 @@ go test -mod=readonly -count=1 -timeout=170s ./...
 `/etc/systemd/system/cardmind-relay-go.service` 后：
 
 ```bash
+# 单元强制读取该文件，必须先创建；空文件表示门控禁用、仅静态白名单。
+sudo install -m 0640 -o root -g cardmind-relay /dev/null \
+  /etc/cardmind-relay-go/license.env
 sudo systemctl daemon-reload
 sudo systemctl enable --now cardmind-relay-go.service
 sudo systemctl status cardmind-relay-go.service --no-pager
@@ -96,8 +99,10 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 单元以非 root 用户 `cardmind-relay` 运行，`ExecStart` 精确为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
 并通过 `EnvironmentFile=/etc/cardmind-relay-go/license.env` 读取 session
-环境变量，
-并用 `GOMEMLIMIT=48MiB`、`GOMAXPROCS=1`、`MemoryHigh=64M`、`MemoryMax=96M`
+环境变量；该文件必须存在，生产环境必须写出 verify key、签名密钥与 licensing
+URL（URL 可写默认值）。空文件只用于保持 license 门控禁用并仅走静态白名单。
+单元用
+`GOMEMLIMIT=48MiB`、`GOMAXPROCS=1`、`MemoryHigh=64M`、`MemoryMax=96M`
 把低内存主机上的占用限制在预算内。完整安装、升级、回滚与白名单撤销步骤见
 [`docs/go-relay-deploy.md`](docs/go-relay-deploy.md)。
 
@@ -161,13 +166,15 @@ sh scripts/pre-push-gate-selftest.sh
 
 ## 安全边界
 
-- **PeerID 白名单**：只有 `allowed_peers` 中的 PeerID 能预留、作为源或目标拨号；
-  白名单是双向判断，不基于来源 IP，也不受 nginx 代理 IP 影响。
+- **PeerID 准入**：静态 `allowed_peers` 或有效未过期 session 绑定满足其一即可
+  预留、作为源或目标拨号；静态白名单是测试/自用豁免，session 是默认授权路径。
+  判断是双向的，不基于来源 IP，也不受 nginx 代理 IP 影响。
 - **license session**：启用后，普通 Peer 用有效 license 调用
   `POST /session` 换取 24h HS256 token，再在 `/cardmind/relay-auth/1.0.0`
   stream 上绑定真实 PeerID；静态白名单或未过期绑定满足其一即放行，
   reserve/connect 的源和目标都必须满足。
-- **无匿名转发**：不存在匿名模式或通配放行；非白名单 Peer 的预留与电路请求被拒绝。
+- **无匿名转发**：不存在匿名模式或通配放行；既不在静态白名单、也没有有效未过期
+  session 绑定的 Peer，其预留与电路请求被拒绝。
 - **不存储内容**：中继只转发 Noise 密文流，没有数据库、消息队列或内容落盘；
   当前没有连接级日志，正常运行时只向 stdout 打印一行 `peer_id=`，启动失败时
   stderr 输出诊断。

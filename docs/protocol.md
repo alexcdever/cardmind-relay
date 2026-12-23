@@ -48,7 +48,8 @@ voucher 只用于证明中继对本次预留的授权，不是用户内容，也
 
 ## 5. 连接许可与 session 绑定
 
-许可由静态 `allowed_peers` PeerID 白名单或未过期的 session 绑定决定：
+许可由静态 `allowed_peers` PeerID 白名单或未过期的 session 绑定决定。session
+是默认授权路径；静态白名单是测试/自用豁免：
 
 - 静态白名单 Peer 始终能建立预留，并与同样有权限的源/目标建立电路；
 - 普通 Peer 通过 `POST /session` 用有效 license 换取 24h HS256 token，再在
@@ -56,7 +57,8 @@ voucher 只用于证明中继对本次预留的授权，不是用户内容，也
   PeerID；绑定的 `device_id` 必须等于 stream 的真实远端 Peer；
 - 绑定未过期时该 Peer 才能预留；`AllowConnect` 要求源和目标都满足静态白名单
   或未过期绑定，单边有权限不能建电路；
-- 非白名单且无绑定的 Peer、未预留目标、非法目标与任意公网转发都被拒绝；
+- 既不在静态白名单、也没有有效未过期 session 绑定的 Peer，以及未预留目标、
+  非法目标与任意公网转发都被拒绝；
 - 判断不基于来源 IP，因此 nginx 反代后的共享回环 IP 不会改变白名单语义；
 - 不存在匿名模式、通配放行或静默降级。
 
@@ -137,7 +139,8 @@ licensing-service 非 200、5xx、超时、不可达或响应不合法时，新 
 - 配置缺失、未知字段、非法类型、非回环监听、非法 announce 或非法 PeerID：
   启动失败，进程非零退出。
 - 身份文件缺失、权限错误、符号链接、内容损坏或非规范编码：启动失败。
-- 非白名单预留/拨号、未预留目标、目标不可达：请求被拒绝，不建立电路。
+- 既无静态白名单也无有效未过期 session 绑定的预留/拨号、未预留目标、目标
+  不可达：请求被拒绝，不建立电路。
 - session 请求缺字段、未知字段、非法 PeerID 或超长 body：400，且不调用
   licensing-service。
 - license invalid：401；licensing-service 不可达或异常：503，均不签发 token。

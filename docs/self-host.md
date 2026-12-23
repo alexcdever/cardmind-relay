@@ -109,10 +109,11 @@ PeerID 数组；源码构建流程还要把 `REPLACE_WITH_PUBLIC_DOMAIN` 换成�
 `relay.json` 不包含任何 license 字段；session 配置只来自环境变量，未知 JSON
 字段仍会被拒绝。
 
-### 3.3.1 license session 环境变量（可选）
+### 3.3.1 license session 环境变量（安装时必须创建）
 
-要启用 license 门控，在 `/etc/cardmind-relay-go/license.env` 写入（文件权限
-0600 或 0640，属主 root、组 `cardmind-relay`，不得进入仓库）：
+systemd 单元强制 `EnvironmentFile=/etc/cardmind-relay-go/license.env`，因此每个
+systemd 安装路径都必须先创建该文件；缺失会让单元启动失败。文件权限 0600 或
+0640，属主 root、组 `cardmind-relay`，不得进入仓库：
 
 ```bash
 sudo install -m 0640 -o root -g cardmind-relay /dev/null \
@@ -129,8 +130,10 @@ RELAY_PROJECT_ID=cardmind
 
 - `RELAY_LICENSE_VERIFY_KEY` 与 `RELAY_SESSION_SIGNING_KEY` 必须同时配置；
   只配一半、签名密钥少于 32 原始字节、URL/项目 ID 非法都会启动失败非零退出。
-- 两个必填项都缺失时门控禁用，只保留静态 `allowed_peers`，`POST /session`
-  返回 503。空文件即可保持禁用。
+- 文件本身必须存在；空文件表示两个必填项都缺失，门控禁用，只保留静态
+  `allowed_peers`，`POST /session` 返回 503。生产必须写出 verify key、签名密钥
+  与 licensing URL（URL 可写默认 `http://127.0.0.1:8930`），
+  `RELAY_PROJECT_ID` 默认 `cardmind`；不能留空。
 - `RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，
   `RELAY_PROJECT_ID` 默认 `cardmind`。
 - token 是 24h HS256 JWT，客户端用 `POST /session` 换取后，必须在
@@ -181,6 +184,9 @@ sudo systemctl start nginx
 ### 3.5 systemd 单元
 
 ```bash
+# 必须创建；空文件=门控禁用，生产按 3.3.1 填写。
+sudo install -m 0640 -o root -g cardmind-relay /dev/null \
+  /etc/cardmind-relay-go/license.env
 sudo install -m 0644 "$RELEASE/deploy/systemd/cardmind-relay-go.service" \
   /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload
@@ -191,9 +197,9 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 源码构建流程改用仓库的 `deploy/go/systemd/cardmind-relay-go.service`。
 
 单元以非 root 用户运行，`ExecStart` 为
-`/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
-并通过 `EnvironmentFile=/etc/cardmind-relay-go/license.env` 读取 session
-环境变量；
+`/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`；
+`EnvironmentFile=/etc/cardmind-relay-go/license.env` 强制存在，该文件缺失会启动
+失败，空文件仅表示门控禁用；
 资源预算为 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、
 `MemoryMax=96M`。升级时把新二进制放进新的 `releases/<REV>/`，切换 `current`
 符号链接后重启。
@@ -293,8 +299,9 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 ## 7. 安全边界
 
-- 只有 `allowed_peers` 中的 PeerID 能预留、作为源或目标拨号；不存在匿名模式
-  或任意公网转发。
+- 静态 `allowed_peers` 或有效未过期 session 绑定满足其一即可预留、作为源或
+  目标拨号；静态白名单是测试/自用豁免，session 是默认授权路径。不存在匿名
+  模式或任意公网转发。
 - 启用 license 门控后，静态白名单或未过期 session 绑定二者满足其一才放行；
   普通 Peer 必须先用有效 license 换 token，再通过认证流把 token 绑定到真实
   PeerID。新 `/session` 在 licensing-service 不可达时失败关闭。
