@@ -338,10 +338,78 @@ func sha256BytesHex(data []byte) string {
 }
 
 var (
-	hexHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	gitHashPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	shaLinePattern = regexp.MustCompile(`^([0-9a-f]{64})  (.+)$`)
+	hexHashPattern              = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	gitHashPattern              = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	shaLinePattern              = regexp.MustCompile(`^([0-9a-f]{64})  (.+)$`)
+	legacySessionSigningKeyLine = regexp.MustCompile(`(?mi)^[ \t]*session_signing_key[ \t]*=`)
 )
+
+func assertNoLegacySessionSigningKeyLine(t *testing.T, label, text string) {
+	t.Helper()
+	if legacySessionSigningKeyLine.MatchString(text) {
+		t.Fatalf("%s contains legacy config key session_signing_key=", label)
+	}
+}
+
+func assertIdempotentLicenseEnvInstall(t *testing.T, label, text string) {
+	t.Helper()
+	const guard = "sudo test -e /etc/cardmind-relay-go/license.env ||"
+	if !strings.Contains(text, guard) {
+		t.Fatalf("%s license.env creation missing test -e guard", label)
+	}
+	lines := strings.Split(text, "\n")
+	total, guarded := 0, 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "sudo install") ||
+			!strings.Contains(trimmed, "/dev/null") ||
+			!strings.Contains(trimmed, "license.env") {
+			continue
+		}
+		total++
+		if strings.Contains(trimmed, guard) {
+			guarded++
+			continue
+		}
+		if i > 0 && strings.Contains(strings.TrimSpace(lines[i-1]), guard) {
+			guarded++
+		}
+	}
+	if total == 0 || total != guarded {
+		t.Fatalf("%s license.env creation is not idempotent: install=%d guarded=%d", label, total, guarded)
+	}
+}
+
+func docSection(t *testing.T, label, text, start, end string) string {
+	t.Helper()
+	startIndex := strings.Index(text, start)
+	endIndex := strings.Index(text, end)
+	if startIndex < 0 || endIndex < 0 || endIndex <= startIndex {
+		t.Fatalf("%s section boundaries missing: start=%d end=%d", label, startIndex, endIndex)
+	}
+	return text[startIndex:endIndex]
+}
+
+func TestLegacySessionSigningKeyLinePattern(t *testing.T) {
+	for _, line := range []string{
+		"session_signing_key = secret",
+		"  session_signing_key=secret",
+		"SESSION_SIGNING_KEY = secret",
+	} {
+		if !legacySessionSigningKeyLine.MatchString(line) {
+			t.Fatalf("legacy pattern did not match %q", line)
+		}
+	}
+	for _, line := range []string{
+		"RELAY_SESSION_SIGNING_KEY = secret",
+		"RELAY_SESSION_SIGNING_KEY=secret",
+		"`RELAY_SESSION_SIGNING_KEY`",
+	} {
+		if legacySessionSigningKeyLine.MatchString(line) {
+			t.Fatalf("legacy pattern falsely matched new env %q", line)
+		}
+	}
+}
 
 func verifySHA256SUMS(t *testing.T, dir string) map[string]string {
 	t.Helper()

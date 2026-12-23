@@ -11,7 +11,8 @@
 
 - 生产服务运行在宿主机 nginx 之后：nginx 终止 TLS 443，只把精确 `/` 的
   WebSocket Upgrade 转发到 `127.0.0.1:3341`；管理口只监听
-  `127.0.0.1:9092`。
+  `127.0.0.1:9092`，但精确 `/session` 由 nginx 反代到该管理口，`/healthz` 与
+  `/metrics` 仍只允许服务器本地访问。
 - 发布包与本文的自动化验证覆盖：打包脚本真实执行、严格 JSON 模板失败关闭、
   本机回环服务与探针实测、systemd/nginx 模板静态断言。
 - 真实 nginx 的 `nginx -t`/reload、systemd 安装启动、Linux amd64 二进制运行
@@ -124,7 +125,10 @@ sudoedit /etc/cardmind-relay-go/relay.json
 ```
 
 - `--domain` 渲染说明：打包时用 `--domain <fqdn>` 会把仓库模板中的 `REPLACE_WITH_PUBLIC_DOMAIN` 渲染为 announce `/dns/<domain>/tcp/443/tls/ws`。如果发布包用占位域名 `relay.example.com` 生成，正式使用前请用正式域名重新打包（推荐），或在服务器上把 announce 改为 `/dns/<正式域名>/tcp/443/tls/ws`，保持与 nginx 证书、SNI、客户端 `-relay` multiaddr 完全一致。
-- `allowed_peers`：**必须**把 `REPLACE_WITH_ALLOWED_TEST_PEER_ID` 替换为明确允许的测试 PeerID 字符串数组（例如分机 A 与 B 的公开 PeerID，见第 4 节）；这是双向许可白名单：非白名单 Peer 的预留、作为源或目标的拨号都会被拒绝。留空数组、保留非法占位符、重复项或非法 PeerID 都会配置失败导致启动失败关闭，不存在匿名或通配放行。
+- `allowed_peers`：**必须**把 `REPLACE_WITH_ALLOWED_TEST_PEER_ID` 替换为明确允许的测试 PeerID 字符串数组（例如分机 A 与 B 的公开 PeerID，见第 4 节）；静态白名单是测试/自用豁免，session 是默认授权路径。无有效 session 绑定的非白名单 Peer 的预留、作为源或目标的拨号都会被拒绝。留空数组、保留非法占位符、重复项或非法 PeerID 都会配置失败导致启动失败关闭，不存在匿名或通配放行。
+- `allowed_peers` 是静态豁免；启用 license 门控后，普通 Peer 还可通过
+  `/session` 换取 24h token 并在 `/cardmind/relay-auth/1.0.0` 绑定后获得准入。
+  `relay.json` 的字段集合不变，不要写入任何 license 字段。
 - 公开 `announce` 固定为公网 DNS + `tcp/443/tls/ws`，不包含回环地址；服务自身只监听回环 WebSocket 与管理回环地址。
 - 反代共享 IP 时会话/预留来源 IP 都是回环：默认 `max_reservations_per_ip=8`，见第 5 节按需在严格 JSON 中显式配置 `limits` 并重启。
 - 可在启动 systemd 前强制前台检查（看到 `peer_id=<R>` 后 Ctrl-C；配置有错会立即非零退出且不回显敏感值）：
@@ -137,6 +141,11 @@ sudo -u cardmind-relay /usr/local/lib/cardmind-relay-go/current/cardmind-relay \
 ### 2.4 安装并启动 systemd 单元
 
 ```bash
+# 幂等创建：已存在则保留；空文件=门控禁用，生产按第 6 节填写三项。
+sudo test -e /etc/cardmind-relay-go/license.env || \
+  sudo install -m 0600 -o root -g cardmind-relay /dev/null /etc/cardmind-relay-go/license.env
+sudoedit /etc/cardmind-relay-go/license.env
+
 sudo install -m 0644 "$RELEASE/deploy/systemd/cardmind-relay-go.service" \
   /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload
@@ -151,6 +160,7 @@ sudo journalctl -u cardmind-relay-go.service -n 50 --no-pager
 User=cardmind-relay
 Group=cardmind-relay
 ExecStart=/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json
+EnvironmentFile=/etc/cardmind-relay-go/license.env
 Environment=GOMEMLIMIT=48MiB
 Environment=GOMAXPROCS=1
 LimitCORE=0
@@ -188,6 +198,8 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```bash
 curl -fsS http://127.0.0.1:9092/healthz
 curl -fsS http://127.0.0.1:9092/metrics
+# 启用门控后：缺字段应为 400；licensing 不可达时有效请求应为 503。
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:9092/session
 sudo ss -ltnp | grep -E ':(3341|9092)\b' || sudo ss -ltn
 ```
 
@@ -226,7 +238,12 @@ include /etc/nginx/snippets/cardmind-relay-go-server.conf;
 ```
 
 - 合并注意：片段用 `error_page 418 = @cardmind_relay_go_ws;` 作为内部标记加命名 location。如果原 `server` 已有 `error_page 418` 或需要保留其他 `error_page` 行，必须保留原有 error_page 的语义（合并而不是覆盖；如冲突可在片段中一致地换用未使用的状态码，同时保留原 `error_page`），并把 include 放在原有 `error_page` 相邻位置。不要改写证书、续期、其他 location 或非 WS 根请求的现有处理。
-- 行为约束：map 只匹配 HTTP/1.1、方法 GET、原始与规范化路径均为 exact `/`（无查询串）、Host 非空、`Upgrade: websocket` 且 `Connection` 中含 upgrade token 的请求；server 片段只代理 exact `/` 到 `127.0.0.1:3341`，`proxy_pass http://127.0.0.1:3341;` 不带 URI 后缀以保留原始 `/`，使用 `proxy_http_version 1.1;`，并设置 `Host`、`Upgrade` 与 `Connection: upgrade` 头、网关连接/读写超时、`proxy_buffering off; proxy_cache off;` 与 `access_log off;` 不记录敏感数据/查询；非 WS 根请求、`/relay` 等其他路径保持原有处理。新增配置不访问 127.0.0.1:9092 或管理端点，不代理 `/metrics`、`/healthz`。
+- 行为约束：map 只匹配 HTTP/1.1、方法 GET、原始与规范化路径均为 exact `/`（无查询串）、Host 非空、`Upgrade: websocket` 且 `Connection` 中含 upgrade token 的请求；server 片段只代理 exact `/` 到 `127.0.0.1:3341`，`proxy_pass http://127.0.0.1:3341;` 不带 URI 后缀以保留原始 `/`，使用 `proxy_http_version 1.1;`，并设置 `Host`、`Upgrade` 与 `Connection: upgrade` 头、网关连接/读写超时、`proxy_buffering off; proxy_cache off;` 与 `access_log off;` 不记录敏感数据/查询；非 WS 根请求、`/relay` 等其他路径保持原有处理。
+- `location = /session` 是唯一反代到 management 的入口：它只匹配精确
+  `/session`（不是 `/session/`），`proxy_pass http://127.0.0.1:9092;`，
+  使用 `proxy_http_version 1.1;`、`Host`、`X-Real-IP`、`X-Forwarded-*` 头、
+  15 秒读写超时、`proxy_buffering off; proxy_cache off;` 与 `access_log off;`。
+  不代理 `/healthz`、`/metrics` 或 `/session/`，也不得添加通配 location。
 
 ### 3.3 语法检查与加载
 
@@ -280,7 +297,7 @@ curl -fsS http://127.0.0.1:9092/healthz
 ```
 
 - 期望 `/healthz` 仍返回同一公开 PeerID `<R>`；配置错误会启动失败关闭，`journalctl -u cardmind-relay-go.service` 可看到不含敏感值的错误。
-- 白名单是双向限制：A、B 都必须被显式允许，否则预留或拨号会被拒绝；非白名单第三身份不得连接成功。
+- 白名单是双向限制：本探针流程要求 A、B 都在 `allowed_peers` 中；生产也可用有效未过期 session 绑定授权。未获得任一授权的第三身份不得连接成功。
 
 ### 4.3 机器 A 先 listen，机器 B 后 dial
 
@@ -301,7 +318,7 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 ```
 
 - 正式执行时把 `relay.example.com` 换成发布包 `--domain` 渲染并与证书一致的真实域名；只接受显式 TLS+WS multiaddr，不传测试 CA，`-timeout` 范围 1s–300s；`dial` 可选 `-bytes`（默认 4096，范围 64–131072）。
-- 两端都必须退出 0；任何 TLS/证书/SNI、中继未启动、未预留、错误目标、非白名单、回显不一致、截断、超时或断线均为非零（运行/验证失败退出 1；参数/用法错误退出 2）。不要因进程启动或只看到 ready 就判成功；必须等待两端退出并同时检查退出码、stdout JSON 与服务指标。
+- 两端都必须退出 0；任何 TLS/证书/SNI、中继未启动、未预留、错误目标、未授权（不在静态白名单且无有效绑定）、回显不一致、截断、超时或断线均为非零（运行/验证失败退出 1；参数/用法错误退出 2）。不要因进程启动或只看到 ready 就判成功；必须等待两端退出并同时检查退出码、stdout JSON 与服务指标。
 - A 的 ready 行预期字段：`event":"ready"`、`role":"listen"`、`peer":"<A>"`、`relay":"<R>"`、`voucher_verified:true`、`announce_addrs` 为唯一一条 `/dns/relay.example.com/tcp/443/tls/ws/p2p/<R>`（不含回环/IP 地址）、`limit_bytes` 与 `limit_duration_seconds` 非零。
 - 两端 result 行预期字段：`event":"result"`、`path":"/p2p-circuit"`、`limited:true`、`transport":"p2p-circuit"`、`security":"/noise"`、`listen_addrs:[]`、`verified:true`；原始 `connstate_transport` 与 `connstate_security` 取实际流连接的值：`listen` 的 transport 为 `tcp` 或 `p2p-circuit`、security 为 `/noise`，`dial` 的 transport 为 `p2p-circuit`、security 为空字符串 `""` 或 `/noise`（字段保留）；`sent_bytes`/`received_bytes`/`echoed_bytes` 均非零且 A 的载荷长度 = B 的载荷长度 + 137 字节，双方逐字节校验一致。stdout/stderr 不应出现载荷内容、私钥或 voucher 原文。
 
@@ -329,10 +346,29 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 - 调整前按目标主机内存余量评估总预留、并发电路与 `max_memory_bytes` 等上限；不要误以为反代会把真实客户端 IP 传给服务。模板默认不写 `limits`，使用服务默认低内存值。
 
-## 6. 许可与后续 License 门控边界
+## 6. 许可与 License session 门控边界
 
-- 新 Go 服务只允许 `allowed_peers` 中显式列出的测试 PeerID 进行预留和双向拨号；不存在匿名模式，不静默降级为匿名放行，不提供未授权任意公网转发；服务只监听回环，由现有 nginx 终止 TLS 后转发精确 `/` WebSocket。
-- 后续 License 门控：**尚未实现**。当前没有 license 验证或 licensing-service 对接，只有静态 `allowed_peers` 白名单；未来如加入 License 门控（license）必须是显式新功能并保持失败关闭，仍不得匿名放行或允许未授权任意公网转发。不要在现有严格 JSON 配置里写入不存在的 license 字段（未知字段会被拒绝），也不要对外宣称已有 License 授权。
+- 静态白名单：`allowed_peers` 中显式列出的测试 PeerID 始终可以预留和双向拨号；不存在匿名模式，不静默降级为匿名放行，不提供未授权任意公网转发；服务只监听回环，由现有 nginx 终止 TLS 后转发精确 `/` WebSocket。
+- session 是默认授权路径，静态白名单是测试/自用豁免。license 门控（可选）：
+  `RELAY_LICENSE_VERIFY_KEY` 与
+  `RELAY_SESSION_SIGNING_KEY`（≥32 原始字节）同时存在时启用；同时缺失则
+  禁用且 `POST /session` 返回 503；只配一半、密钥过短、URL/项目 ID 非法则
+  启动失败非零退出。`RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，
+  `RELAY_PROJECT_ID` 默认 `cardmind`。
+- systemd 安装必须创建 `EnvironmentFile=/etc/cardmind-relay-go/license.env`；
+  空文件表示门控禁用、仅静态白名单，生产必须写出 verify key、签名密钥与
+  licensing URL（URL 可写默认 `http://127.0.0.1:8930`），
+  `RELAY_PROJECT_ID` 默认 `cardmind`。
+- `/session` 只接受 `{"license":"...","device_id":"<PeerID>"}`，成功返回
+  24h HS256 token 与 `expires_at`；invalid 401 且 reason 受白名单映射；
+  licensing-service 不可达/异常 503；请求错误 400。只有 `200 + valid=true`
+  才签发。已有未过期绑定不因 licensing-service 后不可达而失效。
+- 客户端必须再把 token 发到 `/cardmind/relay-auth/1.0.0`，relay 验签、验
+  `exp`、要求 `device_id` 等于 stream 真实 PeerID 后才写内存绑定。ACL 对
+  reserve 与 connect 的源/目标都要求静态白名单或未过期绑定。
+- 不要在严格 JSON 配置里写 license 字段（未知字段会被拒绝）；session 配置
+  只放 `/etc/cardmind-relay-go/license.env`。日志不记录 license、token、
+  verify key 或签名密钥。
 
 ## 7. 回滚与白名单撤销
 
@@ -351,6 +387,10 @@ sudo systemctl reload nginx
 sudo rm -f /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload
 ```
+
+`/etc/cardmind-relay-go/license.env` 与其他配置、身份文件按运维保留策略处理；
+撤销 license 门控时把该文件清空并重启，即回到仅静态白名单。不要删除该文件：
+systemd 单元强制读取它，删除后服务无法启动。
 
 - `BACKUP` 来自第 3.1 节备份目录；恢复 `/etc/nginx/` 会还原原有 `server` 配置、证书、续期与其他 location；`nginx -t` 失败则不要 reload，先排查并保留现有配置。
 - 回滚只移除 `cardmind-relay-go` 的单元、nginx 片段与二进制入口；新服务目录、配置和身份文件是否清理按运维保留策略处理，私钥文件不要复制或外传。

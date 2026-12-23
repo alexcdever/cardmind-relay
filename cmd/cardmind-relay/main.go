@@ -11,6 +11,7 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/config"
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/alexcdever/cardmind-relay/internal/relay"
+	"github.com/alexcdever/cardmind-relay/internal/session"
 )
 
 const signalChannelSize = 1
@@ -75,6 +76,11 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serve:", err)
 		return 1
 	}
+	sessionCfg, err := session.LoadConfig(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, "serve:", err)
+		return 1
+	}
 	id, err := identity.Load(cfg.KeyFile)
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
@@ -83,7 +89,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	sigCh := make(chan os.Signal, signalChannelSize)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigCh)
-	svc := relay.New(cfg, id)
+	svc := relay.New(cfg, id, relay.WithSessionConfig(sessionCfg))
 	if err := svc.Start(); err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return 1

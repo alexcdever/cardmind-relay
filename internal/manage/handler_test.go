@@ -75,4 +75,44 @@ func TestManagementEndpoints(t *testing.T) {
 			}
 		}
 	}
+
+	rec := request(h, http.MethodPost, "/session")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /session status = %d, want 503", rec.Code)
+	}
+	var unavailable struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &unavailable); err != nil || unavailable.Error != "licensing_unavailable" {
+		t.Fatalf("POST /session body = %q, err=%v", rec.Body.String(), err)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodPatch} {
+		rec := request(h, method, "/session")
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+			t.Fatalf("%s /session status=%d Allow=%q", method, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+	if rec := request(h, http.MethodPost, "/session/"); rec.Code != http.StatusNotFound {
+		t.Fatalf("POST /session/ status = %d, want 404", rec.Code)
+	}
+}
+
+func TestManagementSessionRouteUsesProvidedHandler(t *testing.T) {
+	called := false
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if r.Method != http.MethodPost {
+			t.Fatalf("session handler method = %s", r.Method)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	h := New(metrics.New(), "peer-public-id", config.DefaultLimits(), WithSession(handler))
+	if rec := request(h, http.MethodPost, "/session"); rec.Code != http.StatusOK || !called {
+		t.Fatalf("POST /session status = %d called=%v", rec.Code, called)
+	}
+	called = false
+	if rec := request(h, http.MethodGet, "/session"); rec.Code != http.StatusMethodNotAllowed || called {
+		t.Fatalf("GET /session status = %d called=%v", rec.Code, called)
+	}
 }

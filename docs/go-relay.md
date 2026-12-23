@@ -7,10 +7,10 @@
 ## 生产状态
 
 - Go 服务已于 **2026-12-18** 部署，release **`1a2d7ae`**。
-- 仓库内的配置模板只写占位域名 `REPLACE_WITH_PUBLIC_DOMAIN`（打包默认渲染为
+- 仓库文档与示例模板只写占位域名 `REPLACE_WITH_PUBLIC_DOMAIN`（打包默认渲染为
   `relay.example.com`）；README 与自托管指南的生产状态另行列真实入口。发布包
   在打包时按 `--domain` 把真实域名渲染进包内 `config/relay.example.json` 与
-  `BUILD_INFO`，不把真实域名写进配置模板。
+  `BUILD_INFO`，不把真实域名写进仓库内的配置模板或示例配置。
 - 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网 TLS 由宿主机 nginx 终止，只转发精确 `/` 的 WebSocket Upgrade 到
   `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`。
@@ -77,9 +77,11 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
 
 ## 管理端点
 
-管理 HTTP 监听只绑定配置的回环地址，仅提供两个 GET 端点（`/healthz` 与
-`/metrics`）；其他方法返回 405 且只声明 `Allow: GET`，其他路径返回 404。
-WebSocket 监听端口不能读取管理端点。
+管理 HTTP 监听只绑定配置的回环地址，提供两个 GET 端点（`/healthz` 与
+`/metrics`）和一个 POST 端点（`/session`）。GET 端点只接受 GET（含 HEAD 在内
+的其他方法返回 405 且声明 `Allow: GET`）；`/session` 只接受 POST（其他方法
+返回 405 且声明 `Allow: POST`）。其他路径返回 404，WebSocket 监听端口不能
+读取管理端点。
 
 - `GET /healthz`：200，JSON `{"status":"ok","peer_id":"<公开 PeerID>"}`。
 - `GET /metrics`：200，纯文本指标，区分预留、转发连接与双向字节：
@@ -92,6 +94,12 @@ WebSocket 监听端口不能读取管理端点。
   `cardmind_relay_forwarded_bytes_total`、
   `cardmind_relay_forwarded_bytes_source_to_destination_total`、
   `cardmind_relay_forwarded_bytes_destination_to_source_total`。
+- POST `/session`：用 license 换取短期 session token；请求体
+  `{"license":"<license>","device_id":"<PeerID>"}`。成功返回
+  `200 {"token":"<HS256 JWT>","expires_at":<unix>}`；invalid 返回 401
+  `{"error":"invalid_license","reason":"revoked|expired|not_found|invalid|device_limit"}`；
+  licensing-service 不可达或异常返回 503 `{"error":"licensing_unavailable"}`；
+  请求体错误返回 400。每次成功请求都签发新 token（幂等续期）。
 
 上限指标固定为八项：`cardmind_relay_limit_reservations`、
 `cardmind_relay_limit_circuits_per_peer`、
@@ -99,6 +107,33 @@ WebSocket 监听端口不能读取管理端点。
 `cardmind_relay_limit_circuit_bytes`、`cardmind_relay_limit_buffer_size`、
 `cardmind_relay_limit_max_streams`、`cardmind_relay_limit_max_connections`、
 `cardmind_relay_limit_max_memory_bytes`。
+
+## License session 门控
+
+license 门控是可选能力：`RELAY_LICENSE_VERIFY_KEY` 与
+`RELAY_SESSION_SIGNING_KEY` 同时缺失时门控禁用，只保留静态 `allowed_peers`
+白名单，`POST /session` 返回 503；只配其中一个、签名密钥少于 32 原始字节、
+URL 或项目 ID 非法都会让进程在启动时非零退出。启用时：
+
+- relay 调 licensing-service 的
+  `POST {RELAY_LICENSE_URL}/projects/{RELAY_PROJECT_ID}/verify_license`，带
+  `Authorization: Bearer <RELAY_LICENSE_VERIFY_KEY>`，请求体含 `license` 与
+  `device_id`；只有 `200 + valid=true` 才签发 token。`RELAY_LICENSE_URL`
+  默认 `http://127.0.0.1:8930`，`RELAY_PROJECT_ID` 默认 `cardmind`。
+- token 是手写 HS256 JWT，header `{"alg":"HS256","typ":"JWT"}`；claims 至少含
+  `sub`=license、`device_id`=PeerID、`iat`、`exp`=now+24h；`jti` 是随机标识，
+  保证同一秒内重复签发也是不同 token。签名密钥是 `RELAY_SESSION_SIGNING_KEY`
+  的原始字节，至少 32 字节；不引入 JWT 第三方库。
+- 客户端拿到 token 后连接 libp2p stream `/cardmind/relay-auth/1.0.0`，发送一行
+  `{"token":"<jwt>"}`。relay 验签、验 `exp`，并要求 claims 的 `device_id`
+  等于 `stream.Conn().RemotePeer()`；通过才把该 PeerID 与到期时间写入内存
+  绑定表并回 `{"ok":true}`，失败回 `{"ok":false,"reason":"..."}` 且不绑定。
+- ACL 放行静态 `allowed_peers` 或绑定表中未过期的 Peer；`AllowReserve` 与
+  `AllowConnect` 都要求源、目标分别满足条件。过期绑定按访问惰性删除。已经
+  绑定的 token 不因 licensing-service 随后不可达而失效；新的 `/session`
+  请求始终失败关闭。
+- token、license、verify key 与签名密钥都不写日志；错误日志只输出不含敏感值
+  的诊断。
 
 ## 中继行为与许可边界
 
@@ -115,15 +150,16 @@ WebSocket 监听端口不能读取管理端点。
   `<announce>/p2p/<relay PeerID>`，不泄露回环或 IP 地址。
 - 预留 voucher 由中继身份签名，包含 Relay PeerID、预留 PeerID 与到期时间；
   回包限额与 `circuit_duration_seconds`、`circuit_bytes` 一致。
-- 许可按 `allowed_peers` 显式 PeerID 白名单判定，不基于来源 IP 或代理 IP；
-  非白名单 Peer 的预留、非白名单源/目标拨号、未预留目标与非法目标均被拒绝，
-  不允许任意代理或绕路。
+- 许可按静态 `allowed_peers` 白名单或未过期 session 绑定判定，不基于来源 IP
+  或代理 IP；两者都没有的 Peer 的预留、作为源或目标的拨号、未预留目标与非法
+  目标均被拒绝，不允许任意代理或绕路。
 - 资源上限显式落地：预留/电路/流量/时长进入 Circuit Relay v2 资源与每电路
   限额；`max_reservations_per_ip` 也用作每 ASN 预留上限。`max_streams`、
   `max_connections`、`max_memory_bytes` 通过固定 libp2p ResourceManager
   设置系统、瞬态、服务、中继服务与每 Peer 资源范围。
 - 服务不配置发现、bootstrap 或任何公网拨号；仅回环监听，中继转发连接目标须
-  为白名单内且已预留的 Peer。
+  为静态白名单内或持有有效未过期 session 绑定、且已预留的 Peer。session 是
+  默认授权路径，静态白名单是测试/自用豁免。
 
 ## 可验证边界
 
@@ -135,6 +171,10 @@ host 验证以下行为：
   `Transport=p2p-circuit`，入站接收端 `ConnState().Security=/noise`。
 - 两个方向逐字节交换随机合成数据并比对一致；连接前后对比 `/metrics`，只有
   预留与实际转发类指标发生变化，其余指标保持不变。
+- license 门控端到端：fake licensing 返回有效 license 后，两个 WSS host 各自
+  经 `/session` 换 token、经 `/cardmind/relay-auth/1.0.0` 绑定、再经
+  `/p2p-circuit` 双向交换数据；未绑定 token 的第三个 Peer 预留被拒。绑定后
+  licensing-service 返回 5xx 时新 `/session` 为 503，但旧绑定仍可 reserve。
 - 预留 voucher、合成载荷、身份私钥原文及其常见编码不出现在服务日志、服务
   工作目录、`TMPDIR` 或测试临时配置/密钥目录的新文件中；服务不落盘内容或
   票据，也不写数据库。

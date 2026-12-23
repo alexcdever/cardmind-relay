@@ -157,7 +157,16 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"匿名",
 		"任意公网转发",
 		"license",
-		"尚未实现",
+		"/session",
+		"RELAY_LICENSE_VERIFY_KEY",
+		"RELAY_SESSION_SIGNING_KEY",
+		"24h",
+		"/cardmind/relay-auth/1.0.0",
+		"EnvironmentFile",
+		"必须创建",
+		"空文件",
+		"location = /session",
+		"失败关闭",
 		"systemctl disable --now cardmind-relay-go.service",
 		"rm -f /etc/systemd/system/cardmind-relay-go.service",
 		"957",
@@ -186,7 +195,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"3340",
 		"9091",
 		"[auth]",
-		"session_signing_key",
+		`"session_signing_key"`,
+		"auth_service_url",
 		legacyBuildTool(),
 		legacyProtocol(),
 	} {
@@ -194,6 +204,8 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 			t.Fatalf("docs/go-relay-deploy.md contains forbidden content %q", forbidden)
 		}
 	}
+	assertNoLegacySessionSigningKeyLine(t, "docs/go-relay-deploy.md", doc)
+	assertIdempotentLicenseEnvInstall(t, "docs/go-relay-deploy.md", doc)
 	for _, match := range domainishPattern.FindAllString(doc, -1) {
 		if match != "relay.example.com" {
 			t.Fatalf("docs/go-relay-deploy.md contains non-placeholder domain %q", match)
@@ -205,7 +217,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"User", "Group", "ExecStart", "MemoryHigh", "MemoryMax", "LimitCORE",
 		"LimitNOFILE", "TasksMax", "KillSignal", "TimeoutStopSec", "Restart",
 		"RestartSec", "NoNewPrivileges", "ProtectSystem", "PrivateTmp", "UMask",
-		"CapabilityBoundingSet", "ReadOnlyPaths",
+		"CapabilityBoundingSet", "ReadOnlyPaths", "EnvironmentFile",
 	} {
 		value := requireSingleUnitValue(t, unit, key)
 		if value == "" {
@@ -238,7 +250,9 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"保留原始 `/`",
 		"Upgrade: websocket",
 		"Connection: upgrade",
-		"不访问 127.0.0.1:9092",
+		"location = /session",
+		"proxy_pass http://127.0.0.1:9092;",
+		"不代理 `/healthz`、`/metrics`",
 	})
 	if !strings.Contains(mapTemplate, "map $http_upgrade") || !strings.Contains(serverTemplate, "proxy_pass http://127.0.0.1:3341;") {
 		t.Fatal("nginx templates no longer match documented behavior")

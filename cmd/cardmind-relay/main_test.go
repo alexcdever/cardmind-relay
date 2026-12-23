@@ -188,6 +188,65 @@ func TestRunServeFailsWhenStartCannotBind(t *testing.T) {
 	}
 }
 
+func TestRunServeFailsOnInvalidSessionEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "identity.key")
+	id, err := identity.Init(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := writeMainTestConfig(t, dir, keyPath, []string{id.String()})
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"verify key only", map[string]string{"RELAY_LICENSE_VERIFY_KEY": "verify-only-marker"}},
+		{"signing key only", map[string]string{"RELAY_SESSION_SIGNING_KEY": strings.Repeat("s", 31) + "z"}},
+		{"short signing key", map[string]string{
+			"RELAY_LICENSE_VERIFY_KEY":  "verify-short-marker",
+			"RELAY_SESSION_SIGNING_KEY": strings.Repeat("s", 30) + "z",
+		}},
+		{"invalid licensing URL", map[string]string{
+			"RELAY_LICENSE_URL":         "ftp://127.0.0.1:8930/marker",
+			"RELAY_LICENSE_VERIFY_KEY":  "verify-url-marker",
+			"RELAY_SESSION_SIGNING_KEY": strings.Repeat("s", 32),
+		}},
+		{"invalid project", map[string]string{
+			"RELAY_PROJECT_ID":          "../project-marker",
+			"RELAY_LICENSE_VERIFY_KEY":  "verify-project-marker",
+			"RELAY_SESSION_SIGNING_KEY": strings.Repeat("s", 32),
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range []string{"RELAY_LICENSE_VERIFY_KEY", "RELAY_LICENSE_URL", "RELAY_SESSION_SIGNING_KEY", "RELAY_PROJECT_ID"} {
+				t.Setenv(key, "")
+			}
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			var out, errOut bytes.Buffer
+			if code := run([]string{"serve", "-config", cfgPath}, &out, &errOut); code != 1 {
+				t.Fatalf("exit = %d, want 1; stdout=%q stderr=%q", code, out.String(), errOut.String())
+			}
+			if strings.Contains(out.String(), "peer_id=") {
+				t.Fatalf("invalid environment started the service: %q", out.String())
+			}
+			if !strings.Contains(errOut.String(), "serve:") {
+				t.Fatalf("stderr = %q", errOut.String())
+			}
+			for _, value := range tc.env {
+				if value != "" && strings.Contains(errOut.String(), value) {
+					t.Fatalf("stderr leaked environment value %q: %q", value, errOut.String())
+				}
+			}
+		})
+	}
+}
+
 func TestRunServeStartsAndStopsOnSignal(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {

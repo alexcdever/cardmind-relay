@@ -42,11 +42,16 @@ func TestNginxTemplatesStatic(t *testing.T) {
 	mapCode := stripNginxComments(mapRaw)
 	serverCode := stripNginxComments(serverRaw)
 
-	for _, raw := range []string{mapRaw, serverRaw} {
-		for _, forbidden := range []string{"9092", "/healthz", "/metrics", "/relay", "127.0.0.1:9092"} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("nginx template contains forbidden management/legacy token %q", forbidden)
+	for label, code := range map[string]string{"map": mapCode, "server": serverCode} {
+		for _, forbidden := range []string{"/healthz", "/metrics", "/relay", "/session/"} {
+			if strings.Contains(code, forbidden) {
+				t.Fatalf("%s nginx template contains forbidden token %q", label, forbidden)
 			}
+		}
+	}
+	for _, forbidden := range []string{"9092", "/session"} {
+		if strings.Contains(mapCode, forbidden) {
+			t.Fatalf("map template contains session/management token %q", forbidden)
 		}
 	}
 
@@ -91,28 +96,31 @@ func TestNginxTemplatesStatic(t *testing.T) {
 	if strings.Contains(serverCode, "server_name") || strings.Contains(serverCode, "ssl_certificate") || strings.Contains(serverCode, "listen ") {
 		t.Fatalf("server snippet must not define a server/certificate/listener:\n%s", serverCode)
 	}
-	if strings.Contains(serverCode, "location /") || strings.Contains(serverCode, "location = /") {
-		t.Fatalf("server snippet must not replace existing / or location blocks:\n%s", serverCode)
+	if got := strings.Count(serverCode, "location "); got != 2 {
+		t.Fatalf("server snippet must define exactly two locations, got %d:\n%s", got, serverCode)
 	}
-	if got := strings.Count(serverCode, "location "); got != 1 {
-		t.Fatalf("server snippet must define exactly one named location, got %d:\n%s", got, serverCode)
-	}
-	if got := strings.Count(serverCode, "proxy_pass "); got != 1 {
-		t.Fatalf("server snippet must have exactly one proxy_pass, got %d:\n%s", got, serverCode)
+	if got := strings.Count(serverCode, "proxy_pass "); got != 2 {
+		t.Fatalf("server snippet must have exactly two proxy_pass directives, got %d:\n%s", got, serverCode)
 	}
 	for _, needle := range []string{
 		"error_page 418 = @cardmind_relay_go_ws;",
 		"if ($cardmind_relay_go_ws) {",
 		"return 418;",
 		"location @cardmind_relay_go_ws {",
+		"location = /session {",
 		"proxy_pass http://127.0.0.1:3341;",
+		"proxy_pass http://127.0.0.1:9092;",
 		"proxy_http_version 1.1;",
 		"proxy_set_header Host $host;",
 		"proxy_set_header Upgrade $http_upgrade;",
 		"proxy_set_header Connection \"upgrade\";",
+		"proxy_set_header X-Real-IP $remote_addr;",
+		"proxy_set_header X-Forwarded-Proto $scheme;",
 		"proxy_connect_timeout 5s;",
 		"proxy_send_timeout 3600s;",
 		"proxy_read_timeout 3600s;",
+		"proxy_send_timeout 15s;",
+		"proxy_read_timeout 15s;",
 		"proxy_buffering off;",
 		"proxy_request_buffering off;",
 		"proxy_cache off;",
@@ -124,17 +132,21 @@ func TestNginxTemplatesStatic(t *testing.T) {
 	}
 	for _, line := range strings.Split(serverCode, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "proxy_pass ") && trimmed != "proxy_pass http://127.0.0.1:3341;" {
+		if strings.HasPrefix(trimmed, "proxy_pass ") &&
+			trimmed != "proxy_pass http://127.0.0.1:3341;" &&
+			trimmed != "proxy_pass http://127.0.0.1:9092;" {
 			t.Fatalf("unexpected proxy_pass target: %q", trimmed)
 		}
-		if strings.HasPrefix(trimmed, "location ") && trimmed != "location @cardmind_relay_go_ws {" {
+		if strings.HasPrefix(trimmed, "location ") &&
+			trimmed != "location @cardmind_relay_go_ws {" &&
+			trimmed != "location = /session {" {
 			t.Fatalf("unexpected location block: %q", trimmed)
 		}
 		if strings.HasPrefix(trimmed, "error_page ") && trimmed != "error_page 418 = @cardmind_relay_go_ws;" {
 			t.Fatalf("unexpected error_page directive: %q", trimmed)
 		}
 	}
-	for _, note := range []string{"error_page 418", "existing", "include", "original path"} {
+	for _, note := range []string{"error_page 418", "existing", "include", "original path", "/session"} {
 		if !strings.Contains(serverRaw, note) {
 			t.Fatalf("server snippet comments missing integration/error_page note %q", note)
 		}
