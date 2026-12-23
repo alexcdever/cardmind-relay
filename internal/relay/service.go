@@ -12,6 +12,7 @@ import (
 	"github.com/alexcdever/cardmind-relay/internal/identity"
 	"github.com/alexcdever/cardmind-relay/internal/manage"
 	"github.com/alexcdever/cardmind-relay/internal/metrics"
+	"github.com/alexcdever/cardmind-relay/internal/session"
 	libp2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
@@ -34,14 +35,42 @@ type Service struct {
 	relay        *relayv2.Relay
 	httpServer   *http.Server
 	httpListener net.Listener
+	sessionCfg   *session.Config
+	sessionSvc   *session.Service
+	grants       *Grants
 }
 
 // New prepares a relay service for the validated configuration and identity.
-func New(cfg config.Config, id identity.Identity) *Service {
-	return &Service{cfg: cfg, id: id, metrics: metrics.New()}
+func New(cfg config.Config, id identity.Identity, opts ...Option) *Service {
+	s := &Service{cfg: cfg, id: id, metrics: metrics.New()}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+// Option customizes a relay service.
+type Option func(*Service)
+
+// WithSessionConfig enables license session gating with validated settings.
+func WithSessionConfig(cfg session.Config) Option {
+	return func(s *Service) {
+		cfgCopy := cfg
+		s.sessionCfg = &cfgCopy
+	}
 }
 
 func (s *Service) Start() error {
+	if s.sessionCfg != nil {
+		svc, err := session.New(*s.sessionCfg)
+		if err != nil {
+			return fmt.Errorf("start session gating: %w", err)
+		}
+		s.sessionSvc = svc
+		if svc.Enabled() {
+			s.grants = NewGrants()
+		}
+	}
 	rm, err := buildResourceManager(s.cfg.Limits)
 	if err != nil {
 		return fmt.Errorf("start resource manager: %w", err)
@@ -63,6 +92,9 @@ func (s *Service) Start() error {
 		return fmt.Errorf("start libp2p host: %w", err)
 	}
 	s.host = h
+	if s.sessionSvc != nil && s.sessionSvc.Enabled() {
+		s.host.SetStreamHandler(session.AuthProtocolID, s.handleAuthStream)
+	}
 	r, err := relayv2.New(newDirectionalHost(h, s.metrics), s.relayOptions()...)
 	if err != nil {
 		_ = s.host.Close()
@@ -79,8 +111,12 @@ func (s *Service) Start() error {
 		return fmt.Errorf("listen management: %w", err)
 	}
 	s.httpListener = ln
+	managementOpts := []manage.Option{}
+	if s.sessionSvc != nil {
+		managementOpts = append(managementOpts, manage.WithSession(s.sessionSvc.Handler()))
+	}
 	s.httpServer = &http.Server{
-		Handler:           manage.New(s.metrics, s.id.ID.String(), s.cfg.Limits),
+		Handler:           manage.New(s.metrics, s.id.ID.String(), s.cfg.Limits, managementOpts...),
 		ReadHeaderTimeout: managementReadHeaderTimeout,
 	}
 	go func() { _ = s.httpServer.Serve(ln) }()
@@ -120,9 +156,10 @@ func (s *Service) allowReservationAddr(addr ma.Multiaddr) bool {
 }
 
 func (s *Service) relayOptions() []relayv2.Option {
+	acl := NewACLWithGrants(s.cfg.AllowedPeers, s.grants)
 	return []relayv2.Option{
 		relayv2.WithResources(s.relayResources()),
-		relayv2.WithACL(NewACL(s.cfg.AllowedPeers)),
+		relayv2.WithACL(acl),
 		relayv2.WithReservationAddressFilter(s.allowReservationAddr),
 		relayv2.WithMetricsTracer(NewTracer(s.metrics)),
 	}

@@ -156,6 +156,10 @@ type serveProc struct {
 }
 
 func startServe(t *testing.T, bin, configPath string) *serveProc {
+	return startServeWithEnv(t, bin, configPath, nil)
+}
+
+func startServeWithEnv(t *testing.T, bin, configPath string, extraEnv map[string]string) *serveProc {
 	t.Helper()
 	p := &serveProc{
 		lines:  make(chan string, 64),
@@ -167,7 +171,7 @@ func startServe(t *testing.T, bin, configPath string) *serveProc {
 	p.tmpDir = t.TempDir()
 	p.cmd = exec.Command(bin, "serve", "-config", configPath)
 	p.cmd.Dir = p.workDir
-	p.cmd.Env = append(os.Environ(), "TMPDIR="+p.tmpDir)
+	p.cmd.Env = serveEnvironment(extraEnv, p.tmpDir)
 	pr, pw := io.Pipe()
 	p.cmd.Stdout = pw
 	p.cmd.Stderr = p.stderr
@@ -192,6 +196,21 @@ func startServe(t *testing.T, bin, configPath string) *serveProc {
 	}()
 	t.Cleanup(func() { p.stop(t) })
 	return p
+}
+
+func serveEnvironment(extraEnv map[string]string, tmpDir string) []string {
+	out := make([]string, 0, len(os.Environ())+len(extraEnv)+1)
+	for _, kv := range os.Environ() {
+		key := strings.SplitN(kv, "=", 2)[0]
+		if strings.HasPrefix(key, "RELAY_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for key, value := range extraEnv {
+		out = append(out, key+"="+value)
+	}
+	return append(out, "TMPDIR="+tmpDir)
 }
 
 func (p *serveProc) waitLine(t *testing.T, prefix string, timeout time.Duration) string {
