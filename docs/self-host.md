@@ -183,10 +183,10 @@ sudo systemctl start nginx
 
 ### 3.5 systemd 单元
 
+确认 3.3.1 已创建 `/etc/cardmind-relay-go/license.env`；本节不再重复创建，以免
+覆盖已写入的生产密钥。
+
 ```bash
-# 必须创建；空文件=门控禁用，生产按 3.3.1 填写。
-sudo install -m 0640 -o root -g cardmind-relay /dev/null \
-  /etc/cardmind-relay-go/license.env
 sudo install -m 0644 "$RELEASE/deploy/systemd/cardmind-relay-go.service" \
   /etc/systemd/system/cardmind-relay-go.service
 sudo systemctl daemon-reload

@@ -195,7 +195,6 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		"3340",
 		"9091",
 		"[auth]",
-		"session_signing_key =",
 		`"session_signing_key"`,
 		"auth_service_url",
 		legacyBuildTool(),
@@ -205,6 +204,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 			t.Fatalf("docs/go-relay-deploy.md contains forbidden content %q", forbidden)
 		}
 	}
+	assertNoLegacySessionSigningKeyLine(t, "docs/go-relay-deploy.md", doc)
 	for _, match := range domainishPattern.FindAllString(doc, -1) {
 		if match != "relay.example.com" {
 			t.Fatalf("docs/go-relay-deploy.md contains non-placeholder domain %q", match)
