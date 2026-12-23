@@ -212,6 +212,7 @@ func TestReadmeStatesProductionGoDeployment(t *testing.T) {
 		}
 	}
 	assertNoLegacySessionSigningKeyLine(t, "README.md", readme)
+	assertIdempotentLicenseEnvInstall(t, "README.md", readme)
 	if !strings.Contains(readme, "relay.alexc.cn") {
 		t.Fatal("README.md must name the production deployment host")
 	}
@@ -286,6 +287,7 @@ func TestSelfHostAndProtocolDocsDescribeGoContract(t *testing.T) {
 		}
 	}
 	assertNoLegacySessionSigningKeyLine(t, "docs/self-host.md", selfHost)
+	assertIdempotentLicenseEnvInstall(t, "docs/self-host.md", selfHost)
 	stop := strings.Index(selfHost, "systemctl stop nginx")
 	cert := strings.Index(selfHost, "certbot certonly --standalone")
 	start := strings.Index(selfHost, "systemctl start nginx")

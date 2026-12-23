@@ -88,9 +88,9 @@ go test -mod=readonly -count=1 -timeout=170s ./...
 `/etc/systemd/system/cardmind-relay-go.service` 后：
 
 ```bash
-# 单元强制读取该文件，必须先创建；空文件表示门控禁用、仅静态白名单。
-sudo install -m 0640 -o root -g cardmind-relay /dev/null \
-  /etc/cardmind-relay-go/license.env
+# 幂等创建：已存在则保留，避免覆盖生产密钥；空文件表示门控禁用、仅静态白名单。
+sudo test -e /etc/cardmind-relay-go/license.env || \
+  sudo install -m 0600 -o root -g cardmind-relay /dev/null /etc/cardmind-relay-go/license.env
 sudo systemctl daemon-reload
 sudo systemctl enable --now cardmind-relay-go.service
 sudo systemctl status cardmind-relay-go.service --no-pager

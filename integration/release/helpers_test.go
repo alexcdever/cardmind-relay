@@ -351,6 +351,35 @@ func assertNoLegacySessionSigningKeyLine(t *testing.T, label, text string) {
 	}
 }
 
+func assertIdempotentLicenseEnvInstall(t *testing.T, label, text string) {
+	t.Helper()
+	const guard = "sudo test -e /etc/cardmind-relay-go/license.env ||"
+	if !strings.Contains(text, guard) {
+		t.Fatalf("%s license.env creation missing test -e guard", label)
+	}
+	lines := strings.Split(text, "\n")
+	total, guarded := 0, 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "sudo install") ||
+			!strings.Contains(trimmed, "/dev/null") ||
+			!strings.Contains(trimmed, "license.env") {
+			continue
+		}
+		total++
+		if strings.Contains(trimmed, guard) {
+			guarded++
+			continue
+		}
+		if i > 0 && strings.Contains(strings.TrimSpace(lines[i-1]), guard) {
+			guarded++
+		}
+	}
+	if total == 0 || total != guarded {
+		t.Fatalf("%s license.env creation is not idempotent: install=%d guarded=%d", label, total, guarded)
+	}
+}
+
 func docSection(t *testing.T, label, text, start, end string) string {
 	t.Helper()
 	startIndex := strings.Index(text, start)

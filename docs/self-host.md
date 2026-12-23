@@ -116,8 +116,9 @@ systemd 安装路径都必须先创建该文件；缺失会让单元启动失败
 0640，属主 root、组 `cardmind-relay`，不得进入仓库：
 
 ```bash
-sudo install -m 0640 -o root -g cardmind-relay /dev/null \
-  /etc/cardmind-relay-go/license.env
+# 幂等：已存在则保留；空文件表示门控禁用，生产随后用 sudoedit 填值。
+sudo test -e /etc/cardmind-relay-go/license.env || \
+  sudo install -m 0600 -o root -g cardmind-relay /dev/null /etc/cardmind-relay-go/license.env
 sudoedit /etc/cardmind-relay-go/license.env
 ```
 

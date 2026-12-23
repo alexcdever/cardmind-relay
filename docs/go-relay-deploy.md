@@ -141,9 +141,9 @@ sudo -u cardmind-relay /usr/local/lib/cardmind-relay-go/current/cardmind-relay \
 ### 2.4 安装并启动 systemd 单元
 
 ```bash
-# 必须创建；空文件=门控禁用、仅静态白名单，生产按第 6 节填写三项。
-sudo install -m 0640 -o root -g cardmind-relay /dev/null \
-  /etc/cardmind-relay-go/license.env
+# 幂等创建：已存在则保留；空文件=门控禁用，生产按第 6 节填写三项。
+sudo test -e /etc/cardmind-relay-go/license.env || \
+  sudo install -m 0600 -o root -g cardmind-relay /dev/null /etc/cardmind-relay-go/license.env
 sudoedit /etc/cardmind-relay-go/license.env
 
 sudo install -m 0644 "$RELEASE/deploy/systemd/cardmind-relay-go.service" \

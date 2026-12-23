@@ -205,6 +205,7 @@ func TestDeployDocConsistencyAndBoundaries(t *testing.T) {
 		}
 	}
 	assertNoLegacySessionSigningKeyLine(t, "docs/go-relay-deploy.md", doc)
+	assertIdempotentLicenseEnvInstall(t, "docs/go-relay-deploy.md", doc)
 	for _, match := range domainishPattern.FindAllString(doc, -1) {
 		if match != "relay.example.com" {
 			t.Fatalf("docs/go-relay-deploy.md contains non-placeholder domain %q", match)
