@@ -99,7 +99,13 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
   `200 {"token":"<HS256 JWT>","expires_at":<unix>}`；invalid 返回 401
   `{"error":"invalid_license","reason":"revoked|expired|not_found|invalid|device_limit"}`；
   licensing-service 不可达或异常返回 503 `{"error":"licensing_unavailable"}`；
-  请求体错误返回 400。每次成功请求都签发新 token（幂等续期）。
+  请求体错误返回 400；请求体上限 16 KiB；签名内部失败返回
+  500 `{"error":"session_signing_failed"}`。每次成功请求都生成新的 token；
+  旧 token 在自身 `exp` 前继续有效，不会因重新签发而被主动吊销。
+
+管理 HTTP 的请求头读取超时为 5 秒。`/session` 调 licensing-service 的超时为
+5 秒、响应上限 64 KiB，且不跟随重定向；非 200、超时、不可达或响应 JSON
+不合法都按 `licensing_unavailable` 处理。
 
 上限指标固定为八项：`cardmind_relay_limit_reservations`、
 `cardmind_relay_limit_circuits_per_peer`、
@@ -112,26 +118,33 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
 
 license 门控是可选能力：`RELAY_LICENSE_VERIFY_KEY` 与
 `RELAY_SESSION_SIGNING_KEY` 同时缺失时门控禁用，只保留静态 `allowed_peers`
-白名单，`POST /session` 返回 503；只配其中一个、签名密钥少于 32 原始字节、
-URL 或项目 ID 非法都会让进程在启动时非零退出。启用时：
+白名单，`POST /session` 返回 503，也不注册认证 stream；但 URL 与项目 ID
+仍会被解析校验，非法值同样让进程非零退出。只配其中一个、签名密钥少于
+32 原始字节、URL 或项目 ID 非法都会让进程在启动时非零退出。启用时：
 
 - relay 调 licensing-service 的
   `POST {RELAY_LICENSE_URL}/projects/{RELAY_PROJECT_ID}/verify_license`，带
   `Authorization: Bearer <RELAY_LICENSE_VERIFY_KEY>`，请求体含 `license` 与
   `device_id`；只有 `200 + valid=true` 才签发 token。`RELAY_LICENSE_URL`
-  默认 `http://127.0.0.1:8930`，`RELAY_PROJECT_ID` 默认 `cardmind`。
+  默认 `http://127.0.0.1:8930`，必须是绝对 http(s) URL，不能含 userinfo、
+  query 或 fragment；`RELAY_PROJECT_ID` 默认 `cardmind`，去空白后须匹配
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。
 - token 是手写 HS256 JWT，header `{"alg":"HS256","typ":"JWT"}`；claims 至少含
   `sub`=license、`device_id`=PeerID、`iat`、`exp`=now+24h；`jti` 是随机标识，
   保证同一秒内重复签发也是不同 token。签名密钥是 `RELAY_SESSION_SIGNING_KEY`
-  的原始字节，至少 32 字节；不引入 JWT 第三方库。
+  的原始字节，至少 32 字节；不引入 JWT 第三方库。token 最长 16 KiB。
 - 客户端拿到 token 后连接 libp2p stream `/cardmind/relay-auth/1.0.0`，发送一行
   `{"token":"<jwt>"}`。relay 验签、验 `exp`，并要求 claims 的 `device_id`
   等于 `stream.Conn().RemotePeer()`；通过才把该 PeerID 与到期时间写入内存
-  绑定表并回 `{"ok":true}`，失败回 `{"ok":false,"reason":"..."}` 且不绑定。
-- ACL 放行静态 `allowed_peers` 或绑定表中未过期的 Peer；`AllowReserve` 与
-  `AllowConnect` 都要求源、目标分别满足条件。过期绑定按访问惰性删除。已经
-  绑定的 token 不因 licensing-service 随后不可达而失效；新的 `/session`
-  请求始终失败关闭。
+  绑定表并回 `{"ok":true}`。认证流只接受单行 JSON 对象，且对象只能含
+  `token` 一个字段；单条消息上限 16 KiB，读写 deadline 各 10 秒。失败回
+  `{"ok":false,"reason":"invalid_request|invalid_token|expired|device_mismatch"}`，
+  且不绑定。
+- ACL 放行静态 `allowed_peers` 或绑定表中未过期的 Peer；`AllowReserve`
+  检查请求 Peer，`AllowConnect` 要求源和目标都满足条件。过期绑定按访问
+  惰性删除。已经绑定且未过期的 token 不因 licensing-service 随后不可达而
+  失效；新的 `/session` 请求始终失败关闭。绑定表只在内存，进程重启后全部
+  丢失；签名密钥不变时，exp 前未过期的 token 仍可重新绑定。
 - token、license、verify key 与签名密钥都不写日志；错误日志只输出不含敏感值
   的诊断。
 

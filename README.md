@@ -99,8 +99,8 @@ sudo systemctl status cardmind-relay-go.service --no-pager
 单元以非 root 用户 `cardmind-relay` 运行，`ExecStart` 精确为
 `/usr/local/lib/cardmind-relay-go/current/cardmind-relay serve -config /etc/cardmind-relay-go/relay.json`，
 并通过 `EnvironmentFile=/etc/cardmind-relay-go/license.env` 读取 session
-环境变量；该文件必须存在，生产环境必须写出 verify key、签名密钥与 licensing
-URL（URL 可写默认值）。空文件只用于保持 license 门控禁用并仅走静态白名单。
+环境变量；该文件必须存在，生产环境必须写出 verify key 与签名密钥，licensing
+URL 可省略并使用默认值。空文件只用于保持 license 门控禁用并仅走静态白名单。
 单元用
 `GOMEMLIMIT=48MiB`、`GOMAXPROCS=1`、`MemoryHigh=64M`、`MemoryMax=96M`
 把低内存主机上的占用限制在预算内。完整安装、升级、回滚与白名单撤销步骤见
@@ -168,11 +168,12 @@ sh scripts/pre-push-gate-selftest.sh
 
 - **PeerID 准入**：静态 `allowed_peers` 或有效未过期 session 绑定满足其一即可
   预留、作为源或目标拨号；静态白名单是测试/自用豁免，session 是默认授权路径。
-  判断是双向的，不基于来源 IP，也不受 nginx 代理 IP 影响。
+  `AllowReserve` 只检查请求 Peer，`AllowConnect` 要求源和目标都满足；判断不
+  基于来源 IP，也不受 nginx 代理 IP 影响。
 - **license session**：启用后，普通 Peer 用有效 license 调用
   `POST /session` 换取 24h HS256 token，再在 `/cardmind/relay-auth/1.0.0`
   stream 上绑定真实 PeerID；静态白名单或未过期绑定满足其一即放行，
-  reserve/connect 的源和目标都必须满足。
+  reserve 检查请求 Peer，connect 的源和目标都必须满足。
 - **无匿名转发**：不存在匿名模式或通配放行；既不在静态白名单、也没有有效未过期
   session 绑定的 Peer，其预留与电路请求被拒绝。
 - **不存储内容**：中继只转发 Noise 密文流，没有数据库、消息队列或内容落盘；
@@ -181,8 +182,9 @@ sh scripts/pre-push-gate-selftest.sh
 - **失败关闭**：licensing-service 不可达或响应异常时新 `/session` 返回 503，
   不签发 token；已有未过期绑定仍可用。session 配置只来自
   `RELAY_LICENSE_VERIFY_KEY`、`RELAY_SESSION_SIGNING_KEY`（≥32 字节）、
-  `RELAY_LICENSE_URL`、`RELAY_PROJECT_ID` 环境变量；全部缺失时门控禁用并只
-  保留静态白名单。不要把 license 字段写进严格 JSON 配置。
+  `RELAY_LICENSE_URL`、`RELAY_PROJECT_ID` 环境变量；两把密钥都缺失时门控
+  禁用并只保留静态白名单，但 URL 与项目 ID 仍会被解析校验。不要把 license
+  字段写进严格 JSON 配置。
 - **管理口只回环**：`GET /healthz`、`GET /metrics` 仅绑定 `127.0.0.1:9092`，
   其他方法返回 405；`POST /session` 也只在管理口，其他路径返回 404。
 

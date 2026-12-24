@@ -88,9 +88,10 @@ sudo install -m 0640 -o root -g cardmind-relay \
 sudoedit /etc/cardmind-relay-go/relay.json
 ```
 
-发布包流程只需把 `REPLACE_WITH_ALLOWED_TEST_PEER_ID` 换成明确允许的公开
-PeerID 数组；源码构建流程还要把 `REPLACE_WITH_PUBLIC_DOMAIN` 换成你的公网
-域名。
+如果发布包用你的真实域名（`--domain <你的域名>`）生成，`announce` 已是该
+域名，只需把 `REPLACE_WITH_ALLOWED_TEST_PEER_ID` 换成明确允许的公开 PeerID
+数组；如果按上面的默认示例用 `--domain relay.example.com` 生成，或使用源码
+模板，还要把 `announce` 改成你的公网域名。
 
 ```json
 {
@@ -132,9 +133,9 @@ RELAY_PROJECT_ID=cardmind
 - `RELAY_LICENSE_VERIFY_KEY` 与 `RELAY_SESSION_SIGNING_KEY` 必须同时配置；
   只配一半、签名密钥少于 32 原始字节、URL/项目 ID 非法都会启动失败非零退出。
 - 文件本身必须存在；空文件表示两个必填项都缺失，门控禁用，只保留静态
-  `allowed_peers`，`POST /session` 返回 503。生产必须写出 verify key、签名密钥
-  与 licensing URL（URL 可写默认 `http://127.0.0.1:8930`），
-  `RELAY_PROJECT_ID` 默认 `cardmind`；不能留空。
+  `allowed_peers`，`POST /session` 返回 503。生产必须写出 verify key 与签名
+  密钥；licensing URL 可省略并使用默认 `http://127.0.0.1:8930`，
+  `RELAY_PROJECT_ID` 默认 `cardmind`；两把密钥不能留空。
 - `RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，
   `RELAY_PROJECT_ID` 默认 `cardmind`。
 - token 是 24h HS256 JWT，客户端用 `POST /session` 换取后，必须在
@@ -247,6 +248,10 @@ docker compose logs -f relay
   例如 `chmod 0644` 或 `chown 10001`；主机上权限为 0600 的文件在容器内读不到。
 - 身份持久化：只使用命名卷 `relay-identity`，挂到
   `/var/lib/cardmind-relay-go`；不要额外创建绑定挂载目录。
+- 容器示例没有挂载 `license.env`，也没有设置 `RELAY_*` 环境变量，因此
+  session 门控默认禁用，只按 `allowed_peers` 放行。需要启用时在 compose 的
+  `environment:` 中传入 verify key 与签名密钥（URL/项目 ID 可选）；不要把
+  密钥写进 `relay.json` 或镜像。
 - 宿主机 nginx 仍按第 3.4 节代理到 `127.0.0.1:3341`。
 
 容器与 systemd 二选一，不要同时启动两个使用同一回环端口的实例。

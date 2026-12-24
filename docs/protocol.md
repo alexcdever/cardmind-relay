@@ -67,13 +67,17 @@ voucher 只用于证明中继对本次预留的授权，不是用户内容，也
 
 session 环境变量：`RELAY_LICENSE_VERIFY_KEY` 与
 `RELAY_SESSION_SIGNING_KEY`（原始字节至少 32）同时存在才启用；同时缺失则
-门控禁用、`POST /session` 返回 503；只配一半或密钥过短则启动失败。
+门控禁用、`POST /session` 返回 503 且不注册认证 stream；只配一半或密钥过短则
+启动失败。`RELAY_LICENSE_URL`/`RELAY_PROJECT_ID` 即使门控禁用也会校验，非法值
+同样启动失败。
 `RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，`RELAY_PROJECT_ID` 默认
 `cardmind`。relay 调 licensing-service 的
 `POST /projects/{RELAY_PROJECT_ID}/verify_license`，Bearer verify key；只有
 `200 + valid=true` 才签发 token。token claims 为 `sub`=license、
 `device_id`=PeerID、`iat`、`exp`=now+24h，另有随机 `jti`；只接受
-`alg=HS256`、`typ=JWT`。
+`alg=HS256`、`typ=JWT`。认证流单条消息上限 16 KiB，读写 deadline 各 10 秒；
+失败 reason 为 `invalid_request`、`invalid_token`、`expired` 或
+`device_mismatch`。绑定表只在内存，进程重启后丢失。
 
 ## 6. 限额
 
@@ -111,7 +115,9 @@ IP，默认 `max_reservations_per_ip=8`，需要更多并发时应在严格 JSON
   200 `{"token":"<jwt>","expires_at":<unix>}`；invalid 401
   `{"error":"invalid_license","reason":"revoked|expired|not_found|invalid|device_limit"}`；
   licensing-service 不可达/异常 503 `{"error":"licensing_unavailable"}`；
-  请求体错误 400。每次成功都签发新 token。
+  请求体错误 400；请求体上限 16 KiB；签名内部失败 500
+  `{"error":"session_signing_failed"}`。每次成功都生成新 token，且旧 token
+  在过期前仍有效。licensing 调用超时 5 秒、响应上限 64 KiB，不跟随重定向。
 
 `/healthz` 与 `/metrics` 的其他 HTTP 方法（包括 `HEAD`、`POST`、`PUT`、
 `DELETE`、`OPTIONS`、`PATCH`）返回 405 且声明 `Allow: GET`；`/session`

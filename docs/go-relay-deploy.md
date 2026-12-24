@@ -141,7 +141,8 @@ sudo -u cardmind-relay /usr/local/lib/cardmind-relay-go/current/cardmind-relay \
 ### 2.4 安装并启动 systemd 单元
 
 ```bash
-# 幂等创建：已存在则保留；空文件=门控禁用，生产按第 6 节填写三项。
+# 幂等创建：已存在则保留；空文件=门控禁用，生产按第 6 节填写两把密钥
+# （licensing URL 可省略，使用默认值）。
 sudo test -e /etc/cardmind-relay-go/license.env || \
   sudo install -m 0600 -o root -g cardmind-relay /dev/null /etc/cardmind-relay-go/license.env
 sudoedit /etc/cardmind-relay-go/license.env
@@ -297,7 +298,10 @@ curl -fsS http://127.0.0.1:9092/healthz
 ```
 
 - 期望 `/healthz` 仍返回同一公开 PeerID `<R>`；配置错误会启动失败关闭，`journalctl -u cardmind-relay-go.service` 可看到不含敏感值的错误。
-- 白名单是双向限制：本探针流程要求 A、B 都在 `allowed_peers` 中；生产也可用有效未过期 session 绑定授权。未获得任一授权的第三身份不得连接成功。
+- 白名单是双向限制：本探针流程要求 A、B 都在 `allowed_peers` 中。`relay-probe`
+  当前不调用 `/session`、也不执行 `/cardmind/relay-auth/1.0.0` 绑定，因此不能
+  用 license session 代替本流程的白名单；session 授权路径需由实际客户端验收。
+  未获得任一授权的第三身份不得连接成功。
 
 ### 4.3 机器 A 先 listen，机器 B 后 dial
 
@@ -356,8 +360,8 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
   启动失败非零退出。`RELAY_LICENSE_URL` 默认 `http://127.0.0.1:8930`，
   `RELAY_PROJECT_ID` 默认 `cardmind`。
 - systemd 安装必须创建 `EnvironmentFile=/etc/cardmind-relay-go/license.env`；
-  空文件表示门控禁用、仅静态白名单，生产必须写出 verify key、签名密钥与
-  licensing URL（URL 可写默认 `http://127.0.0.1:8930`），
+  空文件表示门控禁用、仅静态白名单，生产必须写出 verify key 与签名密钥；
+  licensing URL 可省略并使用默认 `http://127.0.0.1:8930`，
   `RELAY_PROJECT_ID` 默认 `cardmind`。
 - `/session` 只接受 `{"license":"...","device_id":"<PeerID>"}`，成功返回
   24h HS256 token 与 `expires_at`；invalid 401 且 reason 受白名单映射；

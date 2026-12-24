@@ -36,7 +36,7 @@ sh scripts/install-git-hooks.sh
 4. `git status --porcelain` 必须为空（含未跟踪文件），否则失败。
 5. `remote_sha` 为全 0（新分支）时换成空树哈希，再
    `git diff --name-only --no-renames <remote_sha> <local_sha>` 取待检文件清单。
-6. 清单为空 → 跳过，不跑任何测试。
+6. 该 ref 的清单为空 → 跳过该 ref，不跑任何测试。
 7. **Go 必跑**（四项，缺一不可）：
    - `gofmt -l .`（输出非空即失败，列出未格式化的文件）
    - `go test -mod=readonly -count=1 -timeout=170s ./...`
@@ -48,8 +48,9 @@ sh scripts/install-git-hooks.sh
 
 ## 工具链缺失
 
-工具链检查在执行任何命令之前做完。缺哪个就点名哪个并给出安装提示，然后退出
-非 0：**不静默跳过，也不降级成只跑一部分检查**。
+有待检文件时，工具链检查在运行任何测试命令之前做完；某个 ref 的清单为空则
+该 ref 跳过，不检查工具链。缺哪个就点名哪个并给出安装提示，然后退出非 0：
+**不静默跳过，也不降级成只跑一部分检查**。
 
 - `go` / `gofmt`：<https://go.dev/dl/> 或 `brew install go`
 - `timeout`：GNU coreutils，`brew install coreutils`（macOS 的 `/bin/sh` 没有

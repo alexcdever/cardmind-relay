@@ -14,6 +14,9 @@
 - 本机 TLS 终止 + 精确 `/` Upgrade 代理是**等效实测**，不替代生产 nginx 的
   `nginx -t`/reload 记录。
 - 生产服务当前 active；本工具用于分机复核与故障复现，不替代运维监控。
+- 探针只使用静态 `allowed_peers` 授权：它不调用 `/session`，也不执行
+  `/cardmind/relay-auth/1.0.0` 绑定，因此不能用 license session 代替服务端
+  白名单；session 授权路径需由实际客户端验证。
 - 不修改其他仓库、生产服务或主机配置；不 push、不部署。
 
 ## 2. 构建与身份
@@ -48,7 +51,7 @@ relay-probe dial -key <私钥文件> -relay <完整 WSS multiaddr 含 /p2p/<rela
 
 - `-peer`：`listen` 填预期拨号端 B 的公开 PeerID；`dial` 填预期监听端 A 的公开 PeerID。本地、对端与中继 PeerID 必须互不相同。
 - `-relay` 只接受两种严格 TLS+WS 形态：
-  - 公网形态：`/dns/<占位域名>/tcp/443/tls/ws/p2p/<R>`（也接受 `/dns4`、`/dns6`）；端口必须为 443；域名必须是公网 DNS 语法（拒绝 IP 字面量、数字末标签/数字主机、尾点、非法/空标签、保留用途域如 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`/`.internal`/`.onion`/`.alt`，保留 `.example` 占位）；不做 DNS 外部解析。
+   - 公网形态：`/dns/<占位域名>/tcp/443/tls/ws/p2p/<R>`（也接受 `/dns4`、`/dns6`）；端口必须为 443；域名必须是公网 DNS 语法（拒绝 IP 字面量、全数字 TLD、尾点、非法/空标签、保留用途域如 `.localhost`/`.local`/`.test`/`.invalid`/`.arpa`/`.internal`/`.onion`/`.alt`，保留 `.example` 占位）；不做 DNS 外部解析。
   - 本机反代形态：`/ip4/127.0.0.1/tcp/<临时端口>/tls/sni/<占位域名>/ws/p2p/<R>`（也接受 `/ip6/::1`）；必须带 SNI 与合法公网占位域名。
   - 拒绝明文 `/ws`、缺 TLS、`/wss` 别名、缺或多余 `/p2p/<peer>`、非法 PeerID、HTTP 路径组件、错误端口、非回环 IP 形态。
 - `-timeout`：1s–300s（含边界）；`-bytes`：仅 `dial` 支持，默认 4096，范围 64–131072（双向总流量保持在服务默认单方向 1 MiB 限额之内）；`listen` 传 `-bytes` 按未知参数拒绝。
