@@ -13,7 +13,7 @@ cardmind-relay 是 CardMind 端到端加密同步的**受限 libp2p Circuit Rela
 
 | 层 | 当前实现 |
 |---|---|
-| 公网入口 | 宿主机 nginx 终止 TLS 443，只代理精确 `/` 的 WebSocket Upgrade |
+| 公网入口 | 宿主机 nginx 终止 TLS 443，只代理精确 `/` 的 WebSocket Upgrade，并只把精确 `/session` 反代到管理口 |
 | 中继监听 | `/ip4/127.0.0.1/tcp/3341/ws`（仅回环） |
 | 传输 | WebSocket |
 | 安全层 | libp2p Noise |
@@ -89,7 +89,7 @@ libp2p ResourceManager 与 Circuit Relay v2 资源控制：
 | `reservation_ttl_seconds` | 预留有效期 |
 | `max_reservations` | 全局预留上限 |
 | `max_reservations_per_peer` | 每 Peer 预留上限 |
-| `max_reservations_per_ip` | 每来源 IP 预留上限 |
+| `max_reservations_per_ip` | 每来源 IP 预留上限；同时用作每 ASN 预留上限 |
 | `max_circuits_per_peer` | 当前映射为 Circuit Relay v2 的全局并发电路上限；键名和指标沿用 per_peer，不是每 Peer 独立配额 |
 | `circuit_duration_seconds` | 单电路最长时长 |
 | `circuit_bytes` | 单方向每电路流量上限 |
@@ -147,8 +147,8 @@ licensing-service 非 200、5xx、超时、不可达或响应不合法时，新 
 - 身份文件缺失、权限错误、符号链接、内容损坏或非规范编码：启动失败。
 - 既无静态白名单也无有效未过期 session 绑定的预留/拨号、未预留目标、目标
   不可达：请求被拒绝，不建立电路。
-- session 请求缺字段、未知字段、非法 PeerID 或超长 body：400，且不调用
-  licensing-service。
+- 启用门控时，session 请求缺字段、未知字段、非法 PeerID 或超长 body：400，
+  且不调用 licensing-service；门控禁用时 `/session` 一律 503。
 - license invalid：401；licensing-service 不可达或异常：503，均不签发 token。
 - 认证流 token 过期、签名错误、alg 非 HS256、`device_id` 与真实 Peer 不一致
   或缺少 token：不绑定，返回 `{"ok":false}`。

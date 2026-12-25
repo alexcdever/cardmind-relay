@@ -13,7 +13,8 @@
   `BUILD_INFO`，不把真实域名写进仓库内的配置模板或示例配置。
 - 健康检查返回的公网 PeerID 为 **`12D3KooW…BXmt9`**，服务状态 **active**。
 - 公网 TLS 由宿主机 nginx 终止，只转发精确 `/` 的 WebSocket Upgrade 到
-  `127.0.0.1:3341`；管理口只监听 `127.0.0.1:9092`。
+  `127.0.0.1:3341`，并额外只把精确 `/session` 反代到 `127.0.0.1:9092`；
+  管理口只监听 `127.0.0.1:9092`，`/healthz` 与 `/metrics` 不经 nginx 暴露。
 
 ## 公开入口
 
@@ -81,7 +82,8 @@ go build -mod=readonly -o /tmp/cardmind-relay ./cmd/cardmind-relay
 `/metrics`）和一个 POST 端点（`/session`）。GET 端点只接受 GET（含 HEAD 在内
 的其他方法返回 405 且声明 `Allow: GET`）；`/session` 只接受 POST（其他方法
 返回 405 且声明 `Allow: POST`）。其他路径返回 404，WebSocket 监听端口不能
-读取管理端点。
+读取管理端点。公网只允许 nginx 把精确 `/session` 反代到 `127.0.0.1:9092`，
+`/healthz` 与 `/metrics` 保持仅本机访问。
 
 - `GET /healthz`：200，JSON `{"status":"ok","peer_id":"<公开 PeerID>"}`。
 - `GET /metrics`：200，纯文本指标，区分预留、转发连接与双向字节：

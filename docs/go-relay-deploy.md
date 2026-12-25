@@ -130,7 +130,7 @@ sudoedit /etc/cardmind-relay-go/relay.json
   `/session` 换取 24h token 并在 `/cardmind/relay-auth/1.0.0` 绑定后获得准入。
   `relay.json` 的字段集合不变，不要写入任何 license 字段。
 - 公开 `announce` 固定为公网 DNS + `tcp/443/tls/ws`，不包含回环地址；服务自身只监听回环 WebSocket 与管理回环地址。
-- 反代共享 IP 时会话/预留来源 IP 都是回环：默认 `max_reservations_per_ip=8`，见第 5 节按需在严格 JSON 中显式配置 `limits` 并重启。
+- 反代共享 IP 时所有客户端到中继的来源 IP 都是回环：预留按此共享 IP 计数，默认 `max_reservations_per_ip=8`，见第 5 节按需在严格 JSON 中显式配置 `limits` 并重启。
 - 可在启动 systemd 前强制前台检查（看到 `peer_id=<R>` 后 Ctrl-C；配置有错会立即非零退出且不回显敏感值）：
 
 ```bash
@@ -191,7 +191,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```
 
 - 资源预算：目标主机 1 核、总内存 957 MiB、约 320 MiB 可用余量；Go 服务实测 RSS 约 24 MiB。单元用 `GOMAXPROCS=1`、`GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=96M` 把服务和 libp2p 默认 `max_memory_bytes=32MiB` 约束在余量内（96 MiB 硬上限仍给系统与其他服务留出超过 200 MiB 余量）；若实测内存变化，可调整但不得超过余量并重新静态核对。
-- `CapabilityBoundingSet=` 为空且无 `CAP_NET_BIND_SERVICE`（新服务只绑定高位回环端口 3341/9092，不需要特权端口）；`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`、`LimitCORE=0` 与只读路径隔离；管理端口 9092 仅绑定 `127.0.0.1`，严禁通过公网/nginx 暴露管理端点。
+- `CapabilityBoundingSet=` 为空且无 `CAP_NET_BIND_SERVICE`（新服务只绑定高位回环端口 3341/9092，不需要特权端口）；`NoNewPrivileges=true`、`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`、`LimitCORE=0` 与只读路径隔离；管理端口 9092 仅绑定 `127.0.0.1`，除精确 `/session` 外严禁通过公网/nginx 暴露管理端点（`/healthz` 与 `/metrics` 保持仅本机访问）。
 - `KillSignal=SIGTERM` 与 `TimeoutStopSec=10`：服务收到 SIGTERM 在 10 秒内退出并回收端口；`Restart=on-failure` 与 `RestartSec=5` 处理异常退出；启动配置/身份错误会立即非零退出并失败关闭。
 
 ### 2.5 本机健康与指标检查
@@ -332,7 +332,7 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 
 - 拨号前：`cardmind_relay_forwarded_connections_total` 与 `cardmind_relay_forwarded_bytes_total` 应为 0。
 - A 完成预留、B 尚未 dial 时：`cardmind_relay_reservations_total` 与 `cardmind_relay_reservations_active` 增加 1，但转发连接与转发字节仍为 0——这只是预留，不代表发生过转发。
-- 两端完整成功后：`cardmind_relay_forwarded_connections_total` 增加 1；`cardmind_relay_forwarded_bytes_source_to_destination_total` 与 `cardmind_relay_forwarded_bytes_destination_to_source_total` 都增加，且 `cardmind_relay_forwarded_bytes_total` 等于两方向之和；结束后预留释放/过期使 `cardmind_relay_reservations_active` 回落，失败目标若配置正确不应增加转发指标。只有两端退出 0 + result JSON `path=/p2p-circuit`、`limited=true`、`verified=true` + 上述转发指标增量三者同时成立，才可判真实转发通过；管理端点只从服务器本地访问，不可经 nginx 暴露。
+- 两端完整成功后：`cardmind_relay_forwarded_connections_total` 增加 1；`cardmind_relay_forwarded_bytes_source_to_destination_total` 与 `cardmind_relay_forwarded_bytes_destination_to_source_total` 都增加，且 `cardmind_relay_forwarded_bytes_total` 等于两方向之和；结束后预留释放/过期使 `cardmind_relay_reservations_active` 回落，失败目标若配置正确不应增加转发指标。只有两端退出 0 + result JSON `path=/p2p-circuit`、`limited=true`、`verified=true` + 上述转发指标增量三者同时成立，才可判真实转发通过；`/healthz`、`/metrics` 只从服务器本地访问，不经 nginx 暴露（公网仅精确 `/session` 经 nginx 反代）。
 
 ## 5. 反代共享 IP 与 limits 运维注意
 
@@ -406,5 +406,5 @@ systemd 单元强制读取它，删除后服务无法启动。
 
 ## 8. 运维验收记录
 
-- 生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，`/healthz` 返回的公开 PeerID 为 **`12D3KooW…BXmt9`**，状态 **active**；nginx 在宿主机终止 TLS 并只代理精确 `/`，管理口保持回环。
+- 生产服务自 **2026-12-18** 起运行，release **`1a2d7ae`**，`/healthz` 返回的公开 PeerID 为 **`12D3KooW…BXmt9`**，状态 **active**；nginx 在宿主机终止 TLS，只代理精确 `/` 的 WebSocket Upgrade，并额外只反代精确 `/session` 到管理口；管理口保持回环，`/healthz` 与 `/metrics` 不经 nginx 暴露。
 - 运维在目标主机与两台真实不同网络主机复核时，在内部记录：日期、发布包 `REVISION` 与 `SHA256SUMS` 校验结果、服务器 `/healthz` 公开 PeerID `<R>`、`/metrics` 前后差值、nginx 备份路径与 `nginx -t` 结果、两机公开 PeerID `<A>`/`<B>`、两端退出码与 result JSON 关键字段（`path=/p2p-circuit`、`limited=true`、`connstate_transport`/`connstate_security`、`verified=true`、字节数）、回滚与白名单撤销是否演练。

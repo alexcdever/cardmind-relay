@@ -217,7 +217,8 @@ sudo ss -ltnp | grep -E ':(3341|9092)\b'
 ```
 
 只应看到 `127.0.0.1:3341` 与 `127.0.0.1:9092`。不要用公网接口或 nginx 暴露
-管理端点。
+管理端点；公网只允许 nginx 把精确 `/session` 反代到 `127.0.0.1:9092`，
+`/healthz` 与 `/metrics` 保持仅本机访问。
 
 ## 4. 容器路径
 
@@ -311,7 +312,8 @@ relay-probe dial -key /var/lib/cardmind-relay-probe/b.key \
 - 启用 license 门控后，静态白名单或未过期 session 绑定二者满足其一才放行；
   普通 Peer 必须先用有效 license 换 token，再通过认证流把 token 绑定到真实
   PeerID。新 `/session` 在 licensing-service 不可达时失败关闭。
-- 服务只监听回环，公网入口必须由 nginx 终止 TLS 并只转发精确 `/`。
+- 服务只监听回环，公网入口必须由 nginx 终止 TLS；WebSocket 只转发精确 `/`
+  的 Upgrade。
 - nginx 额外只反代精确 `/session` 到 `127.0.0.1:9092`，`/healthz` 与
   `/metrics` 不暴露。
 - 中继不存储内容、不读取 Noise 密文，也不主动拨号到公网。
